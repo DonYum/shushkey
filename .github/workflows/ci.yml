@@ -1,0 +1,49 @@
+name: CI
+
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  go:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - name: Verify modules and enforce standard-library-only core dependencies
+        run: |
+          go mod verify
+          external=$(go list -deps -test -f '{{if and (not .Standard) .Module (not .Module.Main)}}{{.ImportPath}}{{end}}' \
+            ./vault/... ./token/... ./redact/... ./runner/... ./hostapi/... ./store/local/... ./detect/... ./rules/...)
+          if [ -n "$external" ]; then
+            echo "Unexpected external packages in core:"
+            echo "$external"
+            exit 1
+          fi
+      - run: go vet ./...
+      - run: go test -race ./...
+
+  detect:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: js/detect
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: js/detect/package-lock.json
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build
+      - run: npm run size

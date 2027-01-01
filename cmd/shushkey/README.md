@@ -55,7 +55,7 @@ create, revoke and audit. The demo only accepts its configured human bearer.
   `max_reads` of zero means unlimited within the grant window.
 * `POST /v1/secrets/{handle}/resolve` accepts a signed bearer and an optional
   JSON object with `scope_id` and `origin`. The signed scope controls lookup.
-  A supplied origin is checked exactly against any configured allowlist.
+  With a nonempty allowlist, a missing, empty or unlisted origin returns 403.
   The host returns `value` (Base64), `kind` and optional `allowed_origins`.
   Browser integrations must check the actual destination before use.
 * `POST /v1/secrets/{handle}/revoke?scope_id=...` returns 204 on success.

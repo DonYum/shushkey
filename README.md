@@ -1,78 +1,134 @@
 # shushkey
 
-> **Paste your `.env` or test password into any agent. They get `T1`, not your password.**
->
-> 面向多智能体协作（MAS）的轻量独立 Go 核心库与 CLI：**对话流临时凭据交接引擎（Conversational Ephemeral Secret Handoff）**。
+将临时凭据交给指定任务中的 Agent，聊天记录只保留 `T1` 这样的短句柄。用户可以在任务运行中追加授权，Agent 沿用当前运行令牌，按需将值交给一条子命令。Go 核心库仅依赖标准库，独立 CLI 使用 Cobra，TypeScript 检测包没有运行时依赖。
 
----
+## 安装
 
-## 为什么做 shushkey（立项背景）
+在仓库根目录使用 Go 1.24 或更高版本构建。下文示例在 Bash 中运行。
 
-在真实的生产级多智能体协作平台（以工单、评论、群聊驱动多个编码与自动化 Agent 协同工作）中，团队很快会撞上一个极高频、极难受的**三难死锁**：
-
-1. **不给凭据，任务卡死**：大量真实研发与测试任务绕不开临时凭据——例如让 Playwright/浏览器 Agent 登录测试环境复现 Bug、连接测试数据库排查数据、或携带一次性测试 API Key 验证接口。
-2. **发进聊天框，泄密又拒单**：用户顺手把测试账号密码或 `.env` 贴进工单评论后，一方面明文立刻落盘到聊天记录、草稿、标题生成与 LLM 上下文里；另一方面，**Codex、Claude 等主流编码 Agent 的安全策略会直接拒绝使用聊天正文里出现的明文凭据**，导致“用户冒着泄密风险给了密码，Agent 反而拒干”。
-3. **重型密钥库在“临时那一刻”永远输给聊天框**：现有企业密钥库（1Password、Doppler、Vault、静态环境变量或 HTTP 出口代理）都要求提前在后台配置 Vault、域名路由与环境变量；对普通业务/测试同事或临时一次性账号密码，临时要用的那一刻大家永远会退回直接粘贴进聊天框。
-
-**一刀切地“在平台禁止凭据传输”不可接受**——那会让以前能做完的事在多智能体平台上直接卡死。我们需要一个专门解决**“人机对话流里随手交付临时凭据”**的轻量独立模块，既能原生嵌入多智能体平台，也能复用到任意 Coding Agent / MAS 生态中。
-
----
-
-## 核心理念与工作流
-
-```text
-用户粘贴/输入密码或 .env（早于草稿落盘与发送）
-        │
-        ▼  [1. 实时检测 + 手动框选一等入口 + 改写前预览]
-评论/聊天正文仅保存带语义标签的短句柄：
-  "测试站登录账号：demo_qa，密码：[凭据 $T1]"
-        │
-        ▼  [2. 宿主加密暂存 + 作用域能力令牌]
-凭据密文绑定 (workspace, task/thread, target_agent, run_window)
-  • 默认限时过期 / 单次运行内可重试 / 阅后即焚（句柄失效）
-  • 同工单改派或换另一个 Agent 拿同一个 T1 → 直接拒绝
-  • 任务跑到一半普通成员可补授权 → 原任务免重启继续执行
-        │
-        ▼  [3. 按需单条子命令消费 + 多编码流式脱敏]
-Agent 通过 shushkey exec / shushkey file（0600 临时文件）按需注入单条命令
-  • 不平铺整个外层 Agent 进程环境
-  • stdout/stderr 实时做 11 种编码流式脱敏，防止意外回流进 LLM 上下文
+```bash
+go build -o ./shushkey ./cmd/shushkey
+./shushkey --help
+# 安装到 GOBIN 或默认的 GOPATH/bin
+go install ./cmd/shushkey
 ```
 
-### 两个最核心的验证场景
+## Quick Start
 
-1. **任务中途免重启补授权**：Agent 执行到一半发现缺少测试站密码，普通团队成员在对话中就地补发一次临时授权，原任务不重启、不丢上下文直接接着跑。
-2. **多 Agent 协作下的严格权限隔离**：同一工单改派给另一个 Agent，或被复制/转交后，旧的 `T1` 授权绝不自动继承；仅仅复制 `T1` 文本本身不具备任何权限。
+### 离线查找疑似凭据
 
----
+```bash
+printf '%s\n' 'DB_PASSWORD=demo-42!Example' | ./shushkey scan --json
+./shushkey scan README.md
+./shushkey scan ./docs
+```
 
-## 与现有方案的关系（为什么不只是一个重复造轮子）
+`scan` 从标准输入（无参数或 `-`）、文件或目录读取数据。它不会写回文件、请求宿主或创建授权。结果只含路径、从 1 开始的行号、规则 ID、指纹与从 0 开始的半开区间 `[start,end)`。`byte_*` 是 UTF-8 字节偏移，`utf16_*` 是 UTF-16 码元偏移。指纹使用每次调用新生成的随机密钥做 HMAC-SHA256，截取前 96 位，只适合在一次调用内去重。请避免在路径中放置敏感信息。
 
-经过对 2026–2027 年行业 4 大流派与 20+ 开源/商业项目的深度调研，业界已有工具绝大多数解决的是 **「密钥已经提前放进 Vault 后，Agent 怎么调用外部 HTTP API」**；而在 **「多人 × 多 Agent 协作对话流中的临时凭据交接」** 这一象限仍存在明显空白：
+目录遍历跳过子目录 `.git`、符号链接和特殊文件。每个输入上限 4 MiB，超限或读取失败会以非零状态退出，请分批扫描。检测沿用[规则集](rules/rules.json)的匹配数、行长和 PEM 长度限制，可能漏检。命中时仍返回成功，`--json` 无命中时输出 `[]`。
 
-| 最相近参照 | 做到什么程度 | 与 `shushkey` 的核心差异 |
-|---|---|---|
-| **[Seedguard](https://github.com/Investorquab/Seedguard)** | 交互闭环最接近：检测聊天密钥 → 替换 `[[sg:...]]` → 运行中按工具限时授权 → 输出脱敏 | 绑死在 Hermes Agent 的 Python 插件，按单 Agent 工具授权；且曾被质疑拦截点晚于本地会话落盘 |
-| **[HASP](https://gethasp.com/)** | 底层引擎最接近：24h 上限短授权、env / `0600` 临时文件 / `.env` 三种交付、11 编码流式脱敏、链式审计 | 单机开发者手动提前录入，无聊天粘贴自动检测改写，无多 Agent 协作与中途补授权 |
-| **[secretgate](https://github.com/maxgfr/secretgate)** | 独立本地工具，跨 Claude Code / Codex / OpenCode 做提示词与文件占位符替换（含 Base64/Hex） | 侧重文件写回还原，不做按任务/指定 Agent 的限时授权与中途补授权 |
-| **OneCLI / Varlock / iron-proxy / Infisical Agent Vault** | 出口 MITM 代理在网络边界替换占位符，密钥不进沙箱 | 强依赖提前配 Vault 与域名路由，对网页表单登录（Playwright）、临时账号密码、SSH/本地脚本覆盖弱 |
+### 本地跑通一次交接
 
----
+以下示例只用合成值。在一个终端中启动回环服务，为同一个 Agent 签发一次运行令牌。演示将操作员和 Agent 放在同一操作系统用户下，生产环境应隔离两者。
 
-## 诚实的安全边界（Security Model）
+```bash
+(
+  set -eu
+  umask 077
+  demo=$(mktemp -d)
+  export SHUSHKEY_HOST_URL=http://127.0.0.1:8787 SHUSHKEY_SCOPE_ID=task
+  SHUSHKEY_HUMAN_TOKEN=$(openssl rand -hex 32)
+  export SHUSHKEY_HUMAN_TOKEN
+  SHUSHKEY_MASTER_KEY=$(openssl rand -hex 32) \
+  SHUSHKEY_SIGNING_KEY=$(openssl rand -hex 32) \
+    ./shushkey serve --dir "$demo/db" --cap-file "$demo/run" \
+      --grant-scope task --agent worker --run attempt &
+  pid=$!
+  trap 'kill "$pid" 2>/dev/null || true; wait "$pid" || true; rm -rf "$demo"' EXIT
+  for i in {1..100}; do
+    if [ -s "$demo/run" ]; then break; fi
+    sleep 0.05
+  done
+  cap=$(cat "$demo/run")
+  agent() (
+    unset SHUSHKEY_HUMAN_TOKEN SHUSHKEY_MASTER_KEY SHUSHKEY_SIGNING_KEY
+    export SHUSHKEY_CAPABILITY_TOKEN="$cap"
+    exec ./shushkey "$@"
+  )
+  printf %s 'demo-one' | ./shushkey add --agent worker --run attempt
+  agent exec --map KEY=T1 -- sh -c 'printf "%s\n" "$KEY"'
+  printf %s 'demo-two' | ./shushkey add --agent worker --run attempt
+  agent exec --map KEY=T2 -- sh -c 'printf "%s\n" "$KEY"'
+  ./shushkey revoke T1
+  ./shushkey audit T1
+)
+```
 
-`shushkey` 坚持**不夸大安全承诺**，明确区分「防意外泄露与上下文污染」和「防恶意代码读取」：
+两次 `add` 依次输出 `T1`、`T2`，两次子命令的输出均为 `[REDACTED]`。需要桥接 Playwright MCP 时，在上述撤销前、已安装并信任 MCP 的环境中运行以下命令。CLI 会追加 `--secrets <path>`，以 `0600` 创建 dotenv 文件，子进程看不到 `SHUSHKEY_*` 环境变量。dotenv 值禁止原始 CR、LF 和 NUL，多行值可用 `--file-map` 传入 raw 文件。
 
-- **不是端到端加密（Non-E2E）**：嵌入宿主平台时，宿主服务端主密钥负责加解密与鉴权审计。
-- **`T1` 不是 Bearer Token**：`T1`/`T2` 只是给人和对话流看的短引用标签；真正鉴权靠宿主签发的作用域能力令牌（绑定工作区、任务、目标 Agent 与运行窗口）。
-- **`exec` / `env` / `file` 属于“防意外泄露层”**：一旦把真实凭据注入某个子进程或临时文件，受控脚本如果被提示词注入并刻意打印、编码变形或外传，11 种编码流式脱敏只能拦住绝大多数意外泄露，无法 100% 阻止恶意脚本主动外泄。高敏场景应优先配合受信代理工具代办（如受控登录器或未来扩展的 HTTP 出口代理）。
-- **“阅后即焚”的准确含义**：指本地/平台句柄一次性失效与密文销毁，**不等于**自动撤销上游第三方系统里的真实密码，也无法抹除子进程内存里已经读取的副本。
+```bash
+agent exec --map A=T1 --map B=T2 --dotenv-flag=--secrets -- npx --no-install @playwright/mcp
+```
 
----
+## 架构
+
+```mermaid
+flowchart LR
+  UI[输入框] --> TS[TS detect]
+  TS -->|用户确认后创建| Host[hostapi]
+  Host -->|返回句柄| Chat[会话]
+  Chat -->|T1 / T2| Agent[运行中的 Agent]
+  Agent --> CLI[shushkey exec]
+  CLI -->|运行令牌与句柄| Host
+  Host --> Vault[vault 授权与审计]
+  Vault --> Store[加密存储]
+  Host -->|短期值| CLI
+  CLI --> Runner[runner]
+  Runner -->|环境变量或私有文件| Child[受信子进程]
+  Child -->|stdout / stderr| Mask[redact]
+  Mask --> Agent
+  Scan[shushkey scan] --> Go[Go detect]
+  Rules[rules.json] --> TS
+  Rules --> Go
+```
+
+## 嵌入 Go 宿主
+
+已有 Cobra 根命令可直接挂载同一棵子命令树。
+
+```go
+package app
+
+import (
+    "github.com/DonYum/shushkey/cmd/shushkey/cli"
+    "github.com/spf13/cobra"
+)
+
+func Register(root *cobra.Command) {
+    root.AddCommand(cli.NewRootCmd())
+}
+```
+
+HTTP 宿主用 `hostapi.NewHandler(v, signingKey, humanAuth)` 挂载四个接口。`humanAuth` 负责验证用户会话和任务成员关系。宿主用独立的签名密钥调用 `token.Sign`，为运行环境签发绑定工作区、任务、Agent 和运行 ID 的能力令牌。详见 [CLI 与协议说明](cmd/shushkey/README.md)。
+
+## 安全边界
+
+- 宿主可解密凭据。生产环境使用 HTTPS，将主密钥、签名密钥和操作员授权留在宿主。检测和改写应早于草稿保存，避免记录 `detect.Match.Value` 或原始输入。
+- 句柄仅在对应作用域内有意义。跨 Agent 或跨作用域请求会被拒绝，拒绝事件归入令牌签名指定的作用域。设置 `--allow-origin` 后，消费时必须传入完全匹配的 `--origin`。浏览器适配器仍需核对实际目标站点。
+- 只执行受信程序。11 种表示形式的流式脱敏限制 stdout 和 stderr 意外泄露，无法阻止恶意程序通过网络、其他文件或自定义编码外传。撤销只阻止后续解析，已交付副本和上游凭据仍然有效。
+- 正常退出及处理 SIGTERM 时，CLI 覆写并删除临时文件。SIGKILL、断电、文件系统快照和 SSD 写入机制可能留下副本，无法承诺物理擦除。
+
+## 本地验证
+
+```bash
+go vet ./...
+go test -race -v ./...
+(cd js/detect && npm ci && npm run typecheck && npm test && npm run build && npm run size)
+```
+
+Unix 上的 [端到端测试](integration/e2e_test.go) 使用本地 HTTP 服务、真实 CLI 与辅助进程，验证运行中补授权、拒绝审计和 `--secrets` 文件清理。TS 构建产物的 ESM 和 CJS 版本各自必须小于 10,240 字节（gzip）。
 
 ## 文档导航
-
-当前仓库已完成前期调研、技术选型拍板（**Go 核心库 + 零依赖 TS 前端检测包 + 开放 4 接口 Host HTTP 协议，MIT 协议**）与 V1 技术设计稿编写，进入实现阶段：
 
 ### 设计与决策文档（[`docs/design/`](./docs/design/)）
 - [ADR-001｜技术选型与架构决策记录（Go vs Rust 量化评估、性能分析、MIT 协议）](./docs/design/adr-001-tech-stack.md)
@@ -88,17 +144,6 @@ Agent 通过 shushkey exec / shushkey file（0600 临时文件）按需注入单
 - [06｜V1 架构与产品设计底线清单](./docs/research/06-v1-design-principles.md)
 - [07｜浏览器 / Playwright Agent 自动登录专项调研](./docs/research/07-browser-agent-login-secrets.md)
 - [08｜聊天框实时凭据检测与粘贴改写踩坑调研](./docs/research/08-realtime-secret-detection-pitfalls.md)
-
----
-
-## Roadmap
-
-- [x] 生产场景痛点量化分析与问题拆解
-- [x] 行业 4 大流派 + 20+ 项目深度调研（含 X/GitHub 2026–2027 一手社区反馈、浏览器登录与实时检测踩坑专项）
-- [x] 定位、安全边界、命名（`shushkey`）、技术选型（ADR-001）与 MIT 开源协议确认
-- [x] V1 详细技术设计稿（`docs/design/v1-architecture.md`）
-- [ ] Phase 1：Go 核心库（0 三方依赖）+ 薄 CLI + 零依赖 TS 前端检测包 + 跨语言 Golden Tests
-- [ ] Phase 2：多智能体平台嵌入式集成试点（验收「运行中途免重启补授权」与「换 Agent 拒权」）
 
 ## License
 
