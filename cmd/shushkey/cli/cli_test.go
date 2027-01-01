@@ -17,7 +17,7 @@ import (
 func TestEmbed(t *testing.T) {
 	root := &cobra.Command{Use: "parent"}
 	root.AddCommand(cli.NewRootCmd())
-	for _, name := range []string{"exec", "add", "audit", "revoke", "file", "serve"} {
+	for _, name := range []string{"exec", "add", "audit", "revoke", "file", "serve", "scan"} {
 		sub, _, err := root.Find([]string{"shushkey", name})
 		if err != nil || sub.Name() != name {
 			t.Fatal(name, err)
