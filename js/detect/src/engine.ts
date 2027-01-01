@@ -55,7 +55,7 @@ interface Candidate {
   _score: number;
 }
 
-export const defaultPlaceholder = (handle: string): string => `[凭据 $${handle}]`;
+export const defaultPlaceholder = (handle: string): string => `[secret $${handle}]`;
 
 function buildKWIndex(entries: KWEntry[]): KWIndex {
   const _ascii: (KWEntry[] | undefined)[] = new Array(128);
@@ -655,7 +655,7 @@ export function createEngine(rules: RuleSet = defaultRules): DetectEngine {
       ruleId: "manual_selection",
       layer: "L2",
       kind: options.kind || "generic",
-      label: options.label || "手动标记凭据",
+      label: options.label || "Manual secret",
       value,
       start,
       end,

@@ -14,7 +14,7 @@ func TestRewriteBasicAndSemanticLabel(t *testing.T) {
 	if len(res.Matches) != 1 {
 		t.Fatalf("expected 1 match, got %d: %+v", len(res.Matches), res.Matches)
 	}
-	if res.Rewritten != "测试站密码：[凭据 $T1]" {
+	if res.Rewritten != "测试站密码：[secret $T1]" {
 		t.Fatalf("unexpected rewrite: %q", res.Rewritten)
 	}
 	m := res.Matches[0]
@@ -43,7 +43,7 @@ func TestRewriteRangeAndUTF16Range(t *testing.T) {
 	if err != nil {
 		t.Fatalf("RewriteRange failed: %v", err)
 	}
-	if res.Rewritten != "登录口令是 [凭据 $T7]，请妥善保管" {
+	if res.Rewritten != "登录口令是 [secret $T7]，请妥善保管" {
 		t.Fatalf("unexpected RewriteRange result: %q", res.Rewritten)
 	}
 	if res.Matches[0].Value != "1234" {
@@ -61,11 +61,19 @@ func TestRewriteRangeAndUTF16Range(t *testing.T) {
 	if err != nil {
 		t.Fatalf("RewriteUTF16Range failed: %v", err)
 	}
-	if res2.Rewritten != "🔑 pin: [凭据 $T9]" {
+	if res2.Rewritten != "🔑 pin: [secret $T9]" {
 		t.Fatalf("unexpected UTF-16 rewrite: %q", res2.Rewritten)
 	}
 	if res2.Matches[0].Value != "1234" || res2.Matches[0].UTF16Start != 8 || res2.Matches[0].UTF16End != 12 {
 		t.Fatalf("unexpected UTF-16 match: %+v", res2.Matches[0])
+	}
+
+	resDefault, err := RewriteUTF16Range(emojiInput, 8, 12, ManualRangeOptions{})
+	if err != nil {
+		t.Fatalf("RewriteUTF16Range default opts failed: %v", err)
+	}
+	if resDefault.Rewritten != "🔑 pin: [secret $T1]" || resDefault.Matches[0].Label != "Manual secret" {
+		t.Fatalf("unexpected default manual rewrite: %+v", resDefault)
 	}
 }
 
@@ -84,7 +92,7 @@ func TestRewriteCustomHandlesAndStartIndex(t *testing.T) {
 	resExplicit := Rewrite(input, RewriteOptions{
 		Handles: []string{"T42", "T43"},
 	})
-	if resExplicit.Rewritten != "密码：[凭据 $T42]\nAPI_KEY=[凭据 $T43]" {
+	if resExplicit.Rewritten != "密码：[secret $T42]\nAPI_KEY=[secret $T43]" {
 		t.Fatalf("unexpected explicit handle rewrite: %q", resExplicit.Rewritten)
 	}
 }
@@ -216,7 +224,7 @@ func TestZeroWidthAndNFKCOffsetMapping(t *testing.T) {
 	if len(res.Matches) != 1 {
 		t.Fatalf("expected 1 match, got %d: %+v", len(res.Matches), res.Matches)
 	}
-	wantRewritten := "我的密钥：[凭据 $T1]请收好"
+	wantRewritten := "我的密钥：[secret $T1]请收好"
 	if res.Rewritten != wantRewritten {
 		t.Fatalf("got %q, want %q", res.Rewritten, wantRewritten)
 	}

@@ -115,10 +115,10 @@ describe("browser helpers", () => {
     expect(stopImmediatePropagation).toHaveBeenCalledTimes(1);
     expect(detected).toHaveLength(1);
     expect(detected[0].fieldRole).toBe("title");
-    expect(detected[0].preview.rewritten).toBe("测试站密码：[凭据 $T1]");
+    expect(detected[0].preview.rewritten).toBe("测试站密码：[secret $T1]");
 
     detected[0].applyRewrite({ handles: ["T12"] });
-    expect(titleInput.value).toBe("测试站密码：[凭据 $T12]");
+    expect(titleInput.value).toBe("测试站密码：[secret $T12]");
 
     detach();
     expect(titleInput.listeners.get("paste")).toHaveLength(0);
@@ -180,7 +180,7 @@ describe("browser helpers", () => {
     expect(imeEvent.preventDefault).not.toHaveBeenCalled();
     expect(detected).toHaveLength(0);
 
-    // 2. Real Enter intercepts and user clicks "原样发送" (allowRaw).
+    // 2. Real Enter intercepts and user clicks "Send as-is" (allowRaw).
     const firstEnter: KeyboardEventLike = {
       key: "Enter",
       isComposing: false,

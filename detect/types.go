@@ -47,7 +47,7 @@ type RewriteOptions struct {
 	StartIndex int
 	// Handles overrides auto-generated handles in match order (e.g. server-assigned monotonic handles).
 	Handles []string
-	// Placeholder formats the replacement text. Defaults to "[凭据 $" + handle + "]".
+	// Placeholder formats the replacement text. Defaults to "[secret $" + handle + "]".
 	Placeholder PlaceholderFunc
 }
 
@@ -76,5 +76,5 @@ type ManualRangeOptions struct {
 
 // DefaultPlaceholder renders the canonical shushkey placeholder format.
 func DefaultPlaceholder(handle string, _ Match) string {
-	return "[凭据 $" + handle + "]"
+	return "[secret $" + handle + "]"
 }

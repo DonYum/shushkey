@@ -27,7 +27,7 @@ export interface RewriteOptions {
   startIndex?: number;
   /** Explicit handles in match order (e.g. server-assigned monotonic handles). */
   handles?: string[];
-  /** Custom placeholder formatter. Defaults to `[凭据 $${handle}]`. */
+  /** Custom placeholder formatter. Defaults to `[secret $${handle}]`. */
   placeholder?: PlaceholderFn;
 }
 

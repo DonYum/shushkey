@@ -74,7 +74,7 @@ describe("manual range rewrite & randomness scorer", () => {
       label: "PIN",
       kind: "password",
     });
-    expect(res.rewritten).toBe("🔑 pin: [凭据 $T9]");
+    expect(res.rewritten).toBe("🔑 pin: [secret $T9]");
     expect(res.matches[0]).toMatchObject({
       ruleId: "manual_selection",
       value: "1234",
@@ -85,6 +85,10 @@ describe("manual range rewrite & randomness scorer", () => {
       label: "PIN",
       kind: "password",
     });
+
+    const defRes = rewriteRange(input, 8, 12);
+    expect(defRes.rewritten).toBe("🔑 pin: [secret $T1]");
+    expect(defRes.matches[0].label).toBe("Manual secret");
   });
 
   it("separates real short secrets from identifiers and type names", () => {
