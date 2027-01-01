@@ -72,8 +72,13 @@ Agent 通过 shushkey exec / shushkey file（0600 临时文件）按需注入单
 
 ## 文档导航
 
-当前仓库处于 **立项调研与 V1 架构收敛阶段**，所有背景分析、行业横向调研、X/GitHub 一手社区反馈与 V1 设计底线均整理在 [`docs/research/`](./docs/research/README.md)：
+当前仓库已完成前期调研、技术选型拍板（**Go 核心库 + 零依赖 TS 前端检测包 + 开放 4 接口 Host HTTP 协议，MIT 协议**）与 V1 技术设计稿编写，进入实现阶段：
 
+### 设计与决策文档（[`docs/design/`](./docs/design/)）
+- [ADR-001｜技术选型与架构决策记录（Go vs Rust 量化评估、性能分析、MIT 协议）](./docs/design/adr-001-tech-stack.md)
+- [V1 详细技术设计稿（数据模型、能力令牌、开放 4 接口协议、检测/前端规范、11 编码脱敏与测试矩阵）](./docs/design/v1-architecture.md)
+
+### 前期调研文档（[`docs/research/`](./docs/research/README.md)）
 - [调研总览与一页纸结论](./docs/research/README.md)
 - [01｜立项背景与真实痛点拆解](./docs/research/01-background-and-problem.md)
 - [02｜行业 4 大流派与 20+ 代表项目全景调研](./docs/research/02-industry-landscape.md)
@@ -89,8 +94,12 @@ Agent 通过 shushkey exec / shushkey file（0600 临时文件）按需注入单
 ## Roadmap
 
 - [x] 生产场景痛点量化分析与问题拆解
-- [x] 行业 4 大流派 + 20+ 项目深度调研（含 X/GitHub 2026–2027 一手社区反馈）
-- [x] 定位、安全边界与命名（`shushkey`）确认
-- [ ] V1 技术设计稿（Go 核心库 API、作用域能力令牌、存储接口、CLI `exec`/`file`、11 编码流式脱敏、前端早于草稿拦截规范）
-- [ ] Go 核心库 + 薄 CLI 首版实现与单测
-- [ ] 多智能体平台嵌入式集成试点（优先验收「运行中途免重启补授权」与「换 Agent 拒权」）
+- [x] 行业 4 大流派 + 20+ 项目深度调研（含 X/GitHub 2026–2027 一手社区反馈、浏览器登录与实时检测踩坑专项）
+- [x] 定位、安全边界、命名（`shushkey`）、技术选型（ADR-001）与 MIT 开源协议确认
+- [x] V1 详细技术设计稿（`docs/design/v1-architecture.md`）
+- [ ] Phase 1：Go 核心库（0 三方依赖）+ 薄 CLI + 零依赖 TS 前端检测包 + 跨语言 Golden Tests
+- [ ] Phase 2：多智能体平台嵌入式集成试点（验收「运行中途免重启补授权」与「换 Agent 拒权」）
+
+## License
+
+[MIT](./LICENSE)
