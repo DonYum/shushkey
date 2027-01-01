@@ -1,21 +1,23 @@
 # shushkey
 
-将临时凭据交给指定任务中的 Agent，聊天记录只保留 `T1` 这样的短句柄。用户可以在任务运行中追加授权，Agent 沿用当前运行令牌，按需将值交给一条子命令。Go 核心库仅依赖标准库，独立 CLI 使用 Cobra，TypeScript 检测包没有运行时依赖。
+English | [简体中文](./README.zh-CN.md)
 
-## 安装
+Hand ephemeral credentials to an agent on a specific task while keeping only short handles like `T1` in chat history. Operators can add grants mid-run without restarting the agent; the running agent reuses its scoped run capability token to inject values into a single trusted subprocess on demand. The Go core libraries have zero external dependencies, the standalone CLI uses Cobra, and the TypeScript detection package has zero runtime dependencies.
 
-在仓库根目录使用 Go 1.24 或更高版本构建。下文示例在 Bash 中运行。
+## Install
+
+Build from the repository root with Go 1.24 or later. Examples below run in Bash.
 
 ```bash
 go build -o ./shushkey ./cmd/shushkey
 ./shushkey --help
-# 安装到 GOBIN 或默认的 GOPATH/bin
+# Install into GOBIN or the default GOPATH/bin
 go install ./cmd/shushkey
 ```
 
 ## Quick Start
 
-### 离线查找疑似凭据
+### Offline scan for suspected secrets
 
 ```bash
 printf '%s\n' 'DB_PASSWORD=demo-42!Example' | ./shushkey scan --json
@@ -23,13 +25,13 @@ printf '%s\n' 'DB_PASSWORD=demo-42!Example' | ./shushkey scan --json
 ./shushkey scan ./docs
 ```
 
-`scan` 从标准输入（无参数或 `-`）、文件或目录读取数据。它不会写回文件、请求宿主或创建授权。结果只含路径、从 1 开始的行号、规则 ID、指纹与从 0 开始的半开区间 `[start,end)`。`byte_*` 是 UTF-8 字节偏移，`utf16_*` 是 UTF-16 码元偏移。指纹使用每次调用新生成的随机密钥做 HMAC-SHA256，截取前 96 位，只适合在一次调用内去重。请避免在路径中放置敏感信息。
+`scan` reads from standard input (no arguments or `-`), files, or directories. It never rewrites files, contacts a host, or creates grants. Output contains only the path, 1-based line number, rule ID, fingerprint, and 0-based half-open offsets `[start,end)` (`byte_*` for UTF-8 bytes and `utf16_*` for UTF-16 code units). Fingerprints use a fresh per-invocation random HMAC-SHA256 key truncated to 96 bits, suitable only for deduplication within a single invocation. Avoid placing sensitive data in file paths.
 
-目录遍历跳过子目录 `.git`、符号链接和特殊文件。每个输入上限 4 MiB，超限或读取失败会以非零状态退出，请分批扫描。检测沿用[规则集](rules/rules.json)的匹配数、行长和 PEM 长度限制，可能漏检。命中时仍返回成功，`--json` 无命中时输出 `[]`。
+Directory walks skip `.git` directories, symlinks, and special files. Each input is capped at 4 MiB; exceeding the limit or encountering a read error exits non-zero, so scan large trees in batches. Detection follows the match-count, line-length, and PEM-length bounds in [rules/rules.json](rules/rules.json) and may miss matches outside those bounds. Matches still exit 0; `--json` outputs `[]` when nothing matches.
 
-### 本地跑通一次交接
+### Run a local handoff end to end
 
-以下示例只用合成值。在一个终端中启动回环服务，为同一个 Agent 签发一次运行令牌。演示将操作员和 Agent 放在同一操作系统用户下，生产环境应隔离两者。
+The example below uses synthetic values only. It starts a loopback demo server and issues a single run capability token for one agent. For demonstration purposes, the operator and agent run under the same OS user; isolate them in production.
 
 ```bash
 (
@@ -64,27 +66,29 @@ printf '%s\n' 'DB_PASSWORD=demo-42!Example' | ./shushkey scan --json
 )
 ```
 
-两次 `add` 依次输出 `T1`、`T2`，两次子命令的输出均为 `[REDACTED]`。需要桥接 Playwright MCP 时，在上述撤销前、已安装并信任 MCP 的环境中运行以下命令。CLI 会追加 `--secrets <path>`，以 `0600` 创建 dotenv 文件，子进程看不到 `SHUSHKEY_*` 环境变量。dotenv 值禁止原始 CR、LF 和 NUL，多行值可用 `--file-map` 传入 raw 文件。
+The two `add` commands print `T1` and `T2`, and both subprocesses print `[REDACTED]`. To bridge Playwright MCP before revoking the grants above (in an environment where the MCP package is installed and trusted), run:
 
 ```bash
 agent exec --map A=T1 --map B=T2 --dotenv-flag=--secrets -- npx --no-install @playwright/mcp
 ```
 
-## 架构
+The CLI appends `--secrets <path>`, writes a `0600` dotenv file, and strips `SHUSHKEY_*` environment variables from the child process. Dotenv values forbid raw CR, LF, and NUL bytes; pass multiline values as raw files with `--file-map`.
+
+## Architecture
 
 ```mermaid
 flowchart LR
-  UI[输入框] --> TS[TS detect]
-  TS -->|用户确认后创建| Host[hostapi]
-  Host -->|返回句柄| Chat[会话]
-  Chat -->|T1 / T2| Agent[运行中的 Agent]
+  UI[Input Box] --> TS[TS detect]
+  TS -->|Create after user confirmation| Host[hostapi]
+  Host -->|Return handle| Chat[Thread]
+  Chat -->|T1 / T2| Agent[Running Agent]
   Agent --> CLI[shushkey exec]
-  CLI -->|运行令牌与句柄| Host
-  Host --> Vault[vault 授权与审计]
-  Vault --> Store[加密存储]
-  Host -->|短期值| CLI
+  CLI -->|Capability token & handle| Host
+  Host --> Vault[vault Grants & Audit]
+  Vault --> Store[Encrypted Store]
+  Host -->|Short-lived value| CLI
   CLI --> Runner[runner]
-  Runner -->|环境变量或私有文件| Child[受信子进程]
+  Runner -->|Env vars or 0600 file| Child[Trusted Child Process]
   Child -->|stdout / stderr| Mask[redact]
   Mask --> Agent
   Scan[shushkey scan] --> Go[Go detect]
@@ -92,9 +96,9 @@ flowchart LR
   Rules --> Go
 ```
 
-## 嵌入 Go 宿主
+## Embedding in a Go Host
 
-已有 Cobra 根命令可直接挂载同一棵子命令树。
+Mount the same command tree directly onto an existing Cobra root command:
 
 ```go
 package app
@@ -109,16 +113,16 @@ func Register(root *cobra.Command) {
 }
 ```
 
-HTTP 宿主用 `hostapi.NewHandler(v, signingKey, humanAuth)` 挂载四个接口。`humanAuth` 负责验证用户会话和任务成员关系。宿主用独立的签名密钥调用 `token.Sign`，为运行环境签发绑定工作区、任务、Agent 和运行 ID 的能力令牌。详见 [CLI 与协议说明](cmd/shushkey/README.md)。
+HTTP hosts mount the four endpoints with `hostapi.NewHandler(v, signingKey, humanAuth)`. `humanAuth` verifies the human session and scope membership. Hosts call `token.Sign` with an independent signing key to issue capability tokens bound to workspace, scope, agent, and run ID. See [CLI and Wire Protocol](cmd/shushkey/README.md) for details.
 
-## 安全边界
+## Security Boundaries
 
-- 宿主可解密凭据。生产环境使用 HTTPS，将主密钥、签名密钥和操作员授权留在宿主。检测和改写应早于草稿保存，避免记录 `detect.Match.Value` 或原始输入。
-- 句柄仅在对应作用域内有意义。跨 Agent 或跨作用域请求会被拒绝，拒绝事件归入令牌签名指定的作用域。设置 `--allow-origin` 后，消费时必须传入完全匹配的 `--origin`。浏览器适配器仍需核对实际目标站点。
-- 只执行受信程序。11 种表示形式的流式脱敏限制 stdout 和 stderr 意外泄露，无法阻止恶意程序通过网络、其他文件或自定义编码外传。撤销只阻止后续解析，已交付副本和上游凭据仍然有效。
-- 正常退出及处理 SIGTERM 时，CLI 覆写并删除临时文件。SIGKILL、断电、文件系统快照和 SSD 写入机制可能留下副本，无法承诺物理擦除。
+- The host can decrypt secrets. Use HTTPS in production and keep the master key, signing key, and operator credentials on the host. Run detection and rewriting before draft persistence, and avoid logging `detect.Match.Value` or raw input.
+- Handles are meaningful only within their scope. Cross-agent or cross-scope requests are denied, and denial events are recorded under the scope signed into the token. When `--allow-origin` is set, resolution requires an exact matching `--origin`; browser adapters still need to verify the actual destination origin.
+- Execute trusted programs only. Streaming redaction across 11 encodings limits accidental leaks on stdout and stderr, but cannot stop a malicious subprocess from exfiltrating values over the network, through files, or via custom encodings. Revocation stops future resolutions only; already delivered copies and upstream credentials remain valid.
+- On normal exit and handled SIGTERM/SIGINT, the CLI overwrites and unlinks temporary files. SIGKILL, power loss, filesystem snapshots, and SSD wear-leveling can still leave copies behind, so physical erasure is best effort.
 
-## 本地验证
+## Local Verification
 
 ```bash
 go vet ./...
@@ -126,24 +130,27 @@ go test -race -v ./...
 (cd js/detect && npm ci && npm run typecheck && npm test && npm run build && npm run size)
 ```
 
-Unix 上的 [端到端测试](integration/e2e_test.go) 使用本地 HTTP 服务、真实 CLI 与辅助进程，验证运行中补授权、拒绝审计和 `--secrets` 文件清理。TS 构建产物的 ESM 和 CJS 版本各自必须小于 10,240 字节（gzip）。
+On Unix, the [end-to-end tests](integration/e2e_test.go) spin up a local HTTP server, real CLI binary, and helper processes to verify mid-run grants, denial audit trails, and `--secrets` file cleanup. Both the ESM and CJS TypeScript bundles must remain under 10,240 bytes gzipped.
 
-## 文档导航
+## Documentation
 
-### 设计与决策文档（[`docs/design/`](./docs/design/)）
-- [ADR-001｜技术选型与架构决策记录（Go vs Rust 量化评估、性能分析、MIT 协议）](./docs/design/adr-001-tech-stack.md)
-- [V1 详细技术设计稿（数据模型、能力令牌、开放 4 接口协议、检测/前端规范、11 编码脱敏与测试矩阵）](./docs/design/v1-architecture.md)
+### Design & Architecture ([`docs/design/`](./docs/design/))
+- [ADR-001: Technology Stack & Architecture Decisions (Go vs Rust evaluation, performance analysis, MIT license)](./docs/design/adr-001-tech-stack.md)
+- [V1 Technical Architecture (data model, capability tokens, 4-endpoint host protocol, detect/frontend spec, 11-encoding redaction, test matrix)](./docs/design/v1-architecture.md)
 
-### 前期调研文档（[`docs/research/`](./docs/research/README.md)）
-- [调研总览与一页纸结论](./docs/research/README.md)
-- [01｜立项背景与真实痛点拆解](./docs/research/01-background-and-problem.md)
-- [02｜行业 4 大流派与 20+ 代表项目全景调研](./docs/research/02-industry-landscape.md)
-- [03｜开发者真实痛点：模型拒单、明文落盘与 Vault 为什么输给聊天框](./docs/research/03-developer-pain-points.md)
-- [04｜三条技术路线横向对比与 5 大场景实测反馈](./docs/research/04-architecture-tradeoffs.md)
-- [05｜差异化定位、安全圈 3 大质疑与命名核验](./docs/research/05-positioning-security-and-naming.md)
-- [06｜V1 架构与产品设计底线清单](./docs/research/06-v1-design-principles.md)
-- [07｜浏览器 / Playwright Agent 自动登录专项调研](./docs/research/07-browser-agent-login-secrets.md)
-- [08｜聊天框实时凭据检测与粘贴改写踩坑调研](./docs/research/08-realtime-secret-detection-pitfalls.md)
+### Research ([`docs/research/`](./docs/research/README.md))
+- [Research Index & One-Page Summary](./docs/research/README.md)
+- [01: Background & Problem Breakdown](./docs/research/01-background-and-problem.md)
+- [02: Industry Landscape (4 Approaches & 20+ Projects)](./docs/research/02-industry-landscape.md)
+- [03: Developer Pain Points (Model Refusals, Plaintext Persistence, and Why Vaults Lose to Chat)](./docs/research/03-developer-pain-points.md)
+- [04: Architecture Tradeoffs & 5 Real-World Scenarios](./docs/research/04-architecture-tradeoffs.md)
+- [05: Positioning, Security Critiques & Naming Verification](./docs/research/05-positioning-security-and-naming.md)
+- [06: V1 Design Principles & Non-Negotiables](./docs/research/06-v1-design-principles.md)
+- [07: Browser & Playwright Agent Login Secrets](./docs/research/07-browser-agent-login-secrets.md)
+- [08: Real-Time Chat Secret Detection & Paste-Rewrite Pitfalls](./docs/research/08-realtime-secret-detection-pitfalls.md)
+
+### Chinese Documentation (中文文档)
+- [简体中文 README](./README.zh-CN.md) · [中文设计与调研文档](./docs/zh-CN/research/README.md)
 
 ## License
 

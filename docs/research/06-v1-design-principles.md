@@ -1,82 +1,84 @@
-# 06｜V1 架构与产品设计底线清单
+# 06: V1 Architecture and Product Design Non-Negotiables
 
-> 本文档将前述 5 份调研与多轮工程/安全评审结论收敛为 **V1 必须守住的设计底线**，作为下一阶段编写《V1 详细技术设计稿》的输入约束。
+English | [简体中文](../zh-CN/research/06-v1-design-principles.md)
 
----
-
-## 1. 模块形态与依赖边界（借鉴 `fnox-core` 分层）
-
-- **仓库结构**：独立仓库拆为 **纯 Go 核心库（`pkg/` 或 `core`）+ 薄 CLI（`cmd/shushkey`）+ 可选适配层**。
-- **嵌入式优先，首版不做重型基础设施**：
-  - 宿主多智能体平台通过 Go module 钉版本直接引入 `shushkey` 核心库；
-  - 持久化存储通过清晰 `Store` 接口注入，宿主直接复用现有数据库（如 PostgreSQL）与主密钥（如 `secretbox` / AES-GCM 加密封装），**V1 不起独立微服务、不引入第二套数据库**；
-  - 同时提供单机/本地存储实现（如本地加密文件 / SQLite），支撑独立 CLI 与外部开源演示。
-- **清晰留白（V1 只留接口，不实现）**：
-  - 个人长期凭据库（Personal Secret Vault）仅预留接口；
-  - HTTP 占位符出口代理（Egress Proxy）与 MCP URL Elicitation 适配器仅预留接口，不把 V1 范围拉爆。
+> This document distills the preceding five research reports and multiple engineering/security reviews into **non-negotiable V1 design constraints** feeding into the V1 Technical Architecture spec.
 
 ---
 
-## 2. 输入拦截与人机交互底线
+## 1. Module Shape and Dependency Boundaries (Inspired by `fnox-core`)
 
-1. **检测必须早于草稿落盘**：
-   - 在前端输入框粘贴/输入事件发生时即运行检测与提示（早于草稿自动保存、云端同步、工单标题生成与上下文压缩）。
-   - 若服务端作为兜底再次检测到漏网明文，同样只提供安全转化路径而非静默破坏内容。
-2. **手动框选/录入是一等公民**：
-   - 低熵短密码（如 `123456`、测试口令）无法靠高熵正则检出，必须在输入框提供极低成本的一等手动入口（选中文本一键“转为临时凭据”或快捷插入凭据卡片）。
-3. **透明预览、不静默改写、不拦死用户**：
-   - 命中检测时向用户展示改写前后对比，保留语义标签便于 Agent 辨识字段用途（例如：`登录账号：qa_demo，密码：[凭据 $T1]`）；
-   - 提供一键“取消 / 原样发送”选项；
-   - **转存凭据接口失败时，保留编辑框原状并报错，严禁静默退回明文发送**。
-4. **自然语言授权摘要**：
-   - 让操作者一眼看清本次授权的四个要素：**给谁（目标 Agent）、用于哪张任务/工单、允许做什么、多久过期**。
+- **Repository layout**: Split into **zero-dependency Go core libraries + thin CLI (`cmd/shushkey`) + optional adapters**.
+- **Embedded-first; no heavy infrastructure in V1**:
+  - Go host platforms import `shushkey` directly as a version-pinned Go module;
+  - Persistence injects via a clean `Store` interface so hosts reuse their existing database (e.g., PostgreSQL) and master keys (e.g., KMS / AES-GCM sealer)—**no standalone microservice and no second database in V1**;
+  - Ship a local encrypted file store (`store/local`) for standalone CLI usage and local demos.
+- **Clear scope boundaries (reserve interfaces only in V1)**:
+  - Long-lived Personal Secret Vault: interface reserved only;
+  - HTTP placeholder egress proxy and MCP URL Mode Elicitation adapter: interfaces reserved only so V1 scope stays sharp.
 
 ---
 
-## 3. 句柄、能力令牌与作用域隔离底线
+## 2. Input Interception and Human-in-the-Loop UX Non-Negotiables
 
-1. **标签与凭证分离**：
-   - 对话里出现的 `T1`、`T2`（或 `$T1`）仅是短引用标签，**绝不作为鉴权 Bearer Token**；
-   - 真正鉴权由宿主在调度任务时签发带签名的**作用域能力令牌（Scoped Capability Token）**，强绑定：
+1. **Detection must fire before draft persistence**:
+   - Run detection and preview at frontend paste/input time—before draft auto-save, cloud sync, issue title generation, or context compaction.
+   - If the server also performs fallback detection, offer a safe conversion flow rather than silently mutating content.
+2. **Manual selection/entry is a first-class citizen**:
+   - Low-entropy short passwords (e.g., `123456`, staging passcodes) cannot be reliably caught by entropy regexes; provide an effortless toolbar button and highlight-to-convert action.
+3. **Transparent preview, never silent rewrite, never trap the user**:
+   - Show a before/after diff retaining semantic labels so agents know what each handle represents (e.g., `Login user: qa_demo, password: [secret $T1]`);
+   - Offer one-click "Cancel / Send as-is";
+   - **If saving the secret fails, keep the editor state intact and report the error—never silently fall back to sending plaintext**.
+4. **Plain-language authorization summary**:
+   - Show the four grant essentials at a glance: **who (target agent), which task/issue, what it permits, and when it expires**.
+
+---
+
+## 3. Handles, Capability Tokens, and Scope Isolation Non-Negotiables
+
+1. **Decouple labels from credentials**:
+   - `T1`, `T2` (or `$T1`) in chat text are short reference labels only—**never Bearer tokens**;
+   - Authorization relies on a host-signed **Scoped Capability Token** issued at run launch, binding:
      - `workspace_id`
      - `issue_id` / `thread_id`
      - `target_agent_id`
-     - `run_id`（或显式授权窗口）
-     - `expires_at`（遵循硬上限，例如 24h）
-2. **严格的协作隔离语义**：
-   - **允许同次运行内重试**（避免网络抖动或脚本二次重试时刚读一次就报废导致任务失败）；
-   - **默认不继承**：工单改派给其他 Agent、复制工单、另一个 Agent 在评论区看到 `T1` 发起读取请求 → **一律当场拒绝**；
-   - **人类独占补授权权限**：运行中热补授权、续期或扩大范围必须校验人类操作者身份，Agent 只能请求，不能自批。
-3. **完整生命周期与审计**：
-   - 支持限时过期（TTL，参考 HASP 24h 硬上限）、单次消费失效（本地句柄作废）、任务结束自动回收、人工一键撤销；
-   - 所有创建、授权、读取、拒绝、过期销毁事件记录不可篡改审计日志（仅记元数据与句柄 ID，绝不记明文）。
+     - `run_id` (or explicit grant window)
+     - `expires_at` (subject to a hard cap such as `24h`)
+2. **Strict collaboration isolation semantics**:
+   - **Allow retries within the same run** (preventing transient network glitches or script retries from breaking a task on first read);
+   - **Deny inheritance by default**: reassigning an issue to another agent, duplicating an issue, or another agent reading `T1` from comments → **denied immediately**;
+   - **Human-exclusive grant authority**: creating, mid-run granting, extending, or widening scope requires verified human authentication; agents may only request, never self-approve.
+3. **Full lifecycle and auditability**:
+   - Support TTL expiration (24h hard cap, inspired by HASP), single-use invalidation (local handle invalidated & ciphertext purged), end-of-task cleanup, and instant manual revocation;
+   - Record immutable audit entries for every create, grant, resolve, denial, expiration, and purge event (metadata and handle ID only; never plaintext).
 
 ---
 
-## 4. 消费交付、脱敏与运行安全底线
+## 4. Consumption Delivery, Redaction, and Runtime Security Non-Negotiables
 
-1. **首推单条子命令按需注入，禁止外层全量平铺**：
-   - CLI 提供两类核心消费命令：
-     - `shushkey exec --map ENV_KEY=T1 -- <cmd> [args...]`：仅对这一条子命令注入解密后的环境变量，命令结束即销毁；
-     - `shushkey file T1`（及临时 `.env` 渲染）：以 `0600` 权限落入受限临时目录/内存盘（兼容容器内路径，避免 `openclaw #227994` 断层），随子进程退出或租约到期立即安全清除。
-   - **绝不**用 `shushkey exec` 包住整个外层 Agent 进程（吸取 `op run` / `2password #1` 教训）。
-2. **防 PATH 劫持（吸取 `2password #11` 教训）**：
-   - 解析并启动被包装子命令时，**绝不搜索当前工作目录（`.` / cwd）**，杜绝恶意代码仓库放置同名假二进制窃取令牌或解密凭据。
-3. **多编码流式输出脱敏（借鉴 HASP）**：
-   - `shushkey exec` 接管子进程 `stdout` / `stderr`，实施覆盖 **11 种编码**的流式脱敏（原文、Base64 标准/URL 变体、Base32、Hex 大小写、URL 编码、JSON 转义、HTML 实体、双重百分号编码、Unicode 转义）；
-   - 文档中诚实声明其为**防意外泄露的纵深防线**，而非防恶意脚本主动窃取的绝对边界。
-4. **优先支持任务中途免重启热拉取**：
-   - Agent 在执行中遇到缺凭据或旧句柄失效时，人于对话中完成补授权后，Agent 直接再次调用 `shushkey exec` / `shushkey file` 即可用同一会话能力令牌（或热刷新的运行时凭证）拉取新句柄，**无需重启 Agent 容器或重开对话**。
+1. **Default to single-subprocess on-demand injection; forbid outer-agent wrapping**:
+   - Provide two core consumption commands:
+     - `shushkey exec --map ENV_KEY=T1 -- <cmd> [args...]`: injects decrypted env vars into one trusted child command only;
+     - `shushkey file --map KEY=T1` (and temporary `.env` rendering): writes a `0600` file inside a private `0700` temp directory (container-friendly, avoiding `openclaw #227994`) and wipes/unlinks on exit or TTL expiry.
+   - **Never** wrap the entire outer agent process with `shushkey exec` (lesson from `op run` / `2password #1`).
+2. **Prevent PATH hijacking (lesson from `2password #11`)**:
+   - When resolving the child executable, **never search the current working directory (`.` / cwd)** so a malicious repository cannot plant a fake binary to steal tokens or decrypted secrets.
+3. **Multi-encoding streaming output redaction (inspired by HASP)**:
+   - `shushkey exec` wraps child `stdout` and `stderr` with streaming redaction across **11 encodings** (raw, standard/URL-safe Base64, Base32, lower/upper Hex, URL-encoded, double URL-encoded, JSON escape, HTML entities, Unicode escape);
+   - Honestly document this as **defense-in-depth against accidental leaks**, not an absolute barrier against malicious exfiltration.
+4. **Mid-run hot pull without restarting**:
+   - When an agent hits a missing secret or expired handle mid-run and a human adds a new grant in the thread, the agent calls `shushkey exec` / `shushkey file` directly with its existing run capability token—**no container restart or new session required**.
 
 ---
 
-## 5. 宿主平台落地配套底线（上线防回退）
+## 5. Host Platform Rollout Guardrails (Preventing Regression to Plaintext)
 
-当 `shushkey` 首次集成进已有生产多智能体平台时，必须同时交付两项配套措施，防止上线后重新滑回明文模式：
+When rolling out `shushkey` into an existing production multi-agent platform, ship two companion safeguards simultaneously:
 
-1. **旧版 CLI / 守护进程防回退兜底**：
-   - 如果执行机上的旧版 CLI 尚未升级、无法解析 `T1` 句柄，服务端与 CLI 必须给出**明确的升级提示错误**；
-   - 注入给 Agent 的系统提示词必须写死规则：**「如果无法读取 `$T1` 凭据，提示用户升级 CLI/守护进程，严禁反过来要求用户在评论里发送明文密码」**。
-2. **历史明文凭据只读治理清单**：
-   - 上线新模块不会让过去已经落库的明文密码自动消失；
-   - 同步提供一次性只读排查/清单工具（列出哪张工单、哪条评论、何时疑似包含明文凭据，不回显明文本身），便于各团队定向轮换旧测试密码。
+1. **Legacy CLI / daemon anti-fallback guardrail**:
+   - If an older runner CLI cannot resolve `T1`, return an explicit upgrade error;
+   - Hard-code in the agent system prompt: **"If you cannot read ephemeral secret `$T1`, ask the user to upgrade the runner CLI/daemon—never ask the user to paste plaintext passwords into comments."**
+2. **Read-only historical plaintext governance report**:
+   - Shipping `shushkey` does not erase historical plaintext already persisted in databases;
+   - Pair rollout with a read-only audit/scan utility (`shushkey scan`) reporting locations suspected of containing plaintext credentials without echoing the secrets themselves, so teams can rotate legacy test passwords methodically.
