@@ -81,9 +81,11 @@ func TestHostFlow(t *testing.T) {
 		t.Fatal(err)
 	}
 	res.Body.Close()
-	if res.StatusCode != 200 || res.Header.Get("Cache-Control") != "no-store" {
+	if res.StatusCode != 403 || res.Header.Get("Cache-Control") != "no-store" {
 		t.Fatal(res.StatusCode)
 	}
+	_, err = c.Resolve(ctx, "T1", "")
+	expect(t, err, 403)
 	if err = c.Revoke(ctx, "T1"); err != nil {
 		t.Fatal(err)
 	}
@@ -97,7 +99,7 @@ func TestHostFlow(t *testing.T) {
 	if bytes.Contains(data, req.Value) || strings.Contains(string(data), "ciphertext") || strings.Contains(string(data), c.Capability) {
 		t.Fatal("audit leaked data")
 	}
-	if len(log) != 11 || log[len(log)-1].DenyReason != "secret_revoked" {
+	if len(log) != 12 || log[9].DenyReason != vault.ErrOrigin.Error() || log[len(log)-1].DenyReason != "secret_revoked" {
 		t.Fatal(string(data))
 	}
 }

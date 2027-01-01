@@ -118,7 +118,7 @@ func (s Secret) check(a Actor, origin string) error {
 	if s.MaxReads > 0 && s.ReadCount >= s.MaxReads {
 		return ErrConsumed
 	}
-	if origin != "" && len(s.AllowedOrigins) > 0 && !slices.Contains(s.AllowedOrigins, origin) {
+	if len(s.AllowedOrigins) > 0 && (origin == "" || !slices.Contains(s.AllowedOrigins, origin)) {
 		return ErrOrigin
 	}
 	return nil
