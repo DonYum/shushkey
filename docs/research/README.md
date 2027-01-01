@@ -19,6 +19,7 @@
 | [05-positioning-security-and-naming.md](./05-positioning-security-and-naming.md) | 差异化定位（对照 Seedguard/Hermes/secretgate）、安全圈 3 大质疑正面回应、命名排雷与 `shushkey` 核验过程、2 个待补研盲区 |
 | [06-v1-design-principles.md](./06-v1-design-principles.md) | 吸收全部调研与多轮安全评审后收敛出的 V1 模块形态、前端拦截、能力令牌、消费交付、旧 CLI 兜底与历史明文治理底线 |
 | [07-browser-agent-login-secrets.md](./07-browser-agent-login-secrets.md) | 浏览器 / Playwright Agent 自动登录专项调研：DOM/截图/trace/HAR/storageState 回流路径、预登录态/受控填表/站点源绑定模式对比与真实失败案例 |
+| [08-realtime-secret-detection-pitfalls.md](./08-realtime-secret-detection-pitfalls.md) | 聊天框实时凭据检测与粘贴改写踩坑调研：熵陷阱、中文/成对凭据漏检、协议 ID/图片误报、草稿/Undo/IME 与多行 `.env` 前端 UX 雷区 |
 
 ---
 
