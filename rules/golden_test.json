@@ -4,7 +4,7 @@
     {
       "name": "prep_nfkc_fullwidth_openai_key",
       "input": "密钥：ｓｋ－ｐｒｏｊ－a9K2mP7qR4vL8nW1xZ3cB6yH",
-      "rewritten": "密钥：[凭据 $T1]",
+      "rewritten": "密钥：[secret $T1]",
       "matches": [
         {
           "rule_id": "openai_api_key",
@@ -22,7 +22,7 @@
     {
       "name": "prep_zero_width_inside_key",
       "input": "我的密钥：s​k-proj-a9K2mP7qR4vL8nW1xZ3cB6yH请收好",
-      "rewritten": "我的密钥：[凭据 $T1]请收好",
+      "rewritten": "我的密钥：[secret $T1]请收好",
       "matches": [
         {
           "rule_id": "openai_api_key",
@@ -40,7 +40,7 @@
     {
       "name": "prep_zero_width_inside_keyword",
       "input": "密​码：s3cr3t!99",
-      "rewritten": "密​码：[凭据 $T1]",
+      "rewritten": "密​码：[secret $T1]",
       "matches": [
         {
           "rule_id": "l2_context_secret",
@@ -58,7 +58,7 @@
     {
       "name": "prep_cjk_no_space_boundaries",
       "input": "这是我的密钥sk-proj-abc123456789012345678请查收",
-      "rewritten": "这是我的密钥[凭据 $T1]请查收",
+      "rewritten": "这是我的密钥[secret $T1]请查收",
       "matches": [
         {
           "rule_id": "openai_api_key",
@@ -76,7 +76,7 @@
     {
       "name": "prep_cjk_fullwidth_punct_termination",
       "input": "测试站密码：s3cr3t!99，请尽快登录（仅测试环境）",
-      "rewritten": "测试站密码：[凭据 $T1]，请尽快登录（仅测试环境）",
+      "rewritten": "测试站密码：[secret $T1]，请尽快登录（仅测试环境）",
       "matches": [
         {
           "rule_id": "l2_context_secret",
@@ -94,7 +94,7 @@
     {
       "name": "prep_emoji_surrogate_utf16_parity",
       "input": "🔑 测试站密码：Xy9#kL2m",
-      "rewritten": "🔑 测试站密码：[凭据 $T1]",
+      "rewritten": "🔑 测试站密码：[secret $T1]",
       "matches": [
         {
           "rule_id": "l2_context_secret",
@@ -112,7 +112,7 @@
     {
       "name": "prep_math_bold_nfkc_keyword",
       "input": "𝐩𝐚𝐬𝐬𝐰𝐨𝐫𝐝: Xy9#kL2m",
-      "rewritten": "𝐩𝐚𝐬𝐬𝐰𝐨𝐫𝐝: [凭据 $T1]",
+      "rewritten": "𝐩𝐚𝐬𝐬𝐰𝐨𝐫𝐝: [secret $T1]",
       "matches": [
         {
           "rule_id": "l2_context_secret",
@@ -130,7 +130,7 @@
     {
       "name": "l1_openai_proj_key",
       "input": "Use sk-proj-abc123456789012345678 to call API",
-      "rewritten": "Use [凭据 $T1] to call API",
+      "rewritten": "Use [secret $T1] to call API",
       "matches": [
         {
           "rule_id": "openai_api_key",
@@ -148,7 +148,7 @@
     {
       "name": "l1_openai_classic_key",
       "input": "Key sk-9f8e7d6c5b4a32109876543210abcdef ready",
-      "rewritten": "Key [凭据 $T1] ready",
+      "rewritten": "Key [secret $T1] ready",
       "matches": [
         {
           "rule_id": "openai_api_key",
@@ -178,7 +178,7 @@
     {
       "name": "l1_anthropic_api_key",
       "input": "key: sk-ant-api03-abc123456789012345678901234",
-      "rewritten": "key: [凭据 $T1]",
+      "rewritten": "key: [secret $T1]",
       "matches": [
         {
           "rule_id": "anthropic_api_key",
@@ -196,7 +196,7 @@
     {
       "name": "l1_github_ghp",
       "input": "git token ghp_1234567890abcdef1234567890abcdef1234 ok",
-      "rewritten": "git token [凭据 $T1] ok",
+      "rewritten": "git token [secret $T1] ok",
       "matches": [
         {
           "rule_id": "github_pat_classic",
@@ -214,7 +214,7 @@
     {
       "name": "l1_github_fine_grained",
       "input": "pat=github_pat_11AAAAAA0123456789abcd_0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVW",
-      "rewritten": "pat=[凭据 $T1]",
+      "rewritten": "pat=[secret $T1]",
       "matches": [
         {
           "rule_id": "github_pat_fine_grained",
@@ -232,7 +232,7 @@
     {
       "name": "l1_aws_akia_real",
       "input": "AWS key AKIAZ7X9Q2M4N8P6R3T5 for staging",
-      "rewritten": "AWS key [凭据 $T1] for staging",
+      "rewritten": "AWS key [secret $T1] for staging",
       "matches": [
         {
           "rule_id": "aws_access_key_id",
@@ -256,7 +256,7 @@
     {
       "name": "l1_pem_private_key_block",
       "input": "Here is the key:\n-----BEGIN RSA PRIVATE KEY-----\nMIIEowIBAAKCAQEA0Z3VS5JJcds3xfn/ygWyF8PbnGy0AHB7Mhg\n-----END RSA PRIVATE KEY-----\nThanks",
-      "rewritten": "Here is the key:\n[凭据 $T1]\nThanks",
+      "rewritten": "Here is the key:\n[secret $T1]\nThanks",
       "matches": [
         {
           "rule_id": "pem_private_key",
@@ -274,7 +274,7 @@
     {
       "name": "l1_db_uri_postgres_password",
       "input": "DATABASE_URL=postgres://admin:S3cr3tPass@db.example.com:5432/app",
-      "rewritten": "DATABASE_URL=postgres://admin:[凭据 $T1]@db.example.com:5432/app",
+      "rewritten": "DATABASE_URL=postgres://admin:[secret $T1]@db.example.com:5432/app",
       "matches": [
         {
           "rule_id": "db_connection_uri_password",
@@ -292,7 +292,7 @@
     {
       "name": "l1_db_uri_redis_password",
       "input": "redis://:R3d1s!Pass9@127.0.0.1:6379/0",
-      "rewritten": "redis://:[凭据 $T1]@127.0.0.1:6379/0",
+      "rewritten": "redis://:[secret $T1]@127.0.0.1:6379/0",
       "matches": [
         {
           "rule_id": "db_connection_uri_password",
@@ -323,7 +323,7 @@
         "xox",
         "b-12345678901-AbCdEf1234567890"
       ],
-      "rewritten": "stripe [凭据 $T1] and slack [凭据 $T2]",
+      "rewritten": "stripe [secret $T1] and slack [secret $T2]",
       "matches": [
         {
           "rule_id": "stripe_secret_key",
@@ -352,7 +352,7 @@
     {
       "name": "l2_zh_semantic_label_preview",
       "input": "测试站密码：s3cr3t!99",
-      "rewritten": "测试站密码：[凭据 $T1]",
+      "rewritten": "测试站密码：[secret $T1]",
       "matches": [
         {
           "rule_id": "l2_context_secret",
@@ -370,7 +370,7 @@
     {
       "name": "l2_zh_traditional_password",
       "input": "管理密碼：Tr0ub4dor&3",
-      "rewritten": "管理密碼：[凭据 $T1]",
+      "rewritten": "管理密碼：[secret $T1]",
       "matches": [
         {
           "rule_id": "l2_context_secret",
@@ -388,7 +388,7 @@
     {
       "name": "l2_zh_passphrase_kouling",
       "input": "口令：Abc123!@#",
-      "rewritten": "口令：[凭据 $T1]",
+      "rewritten": "口令：[secret $T1]",
       "matches": [
         {
           "rule_id": "l2_context_secret",
@@ -406,7 +406,7 @@
     {
       "name": "l2_zh_secret_key",
       "input": "密钥：k9X2mP7qR4vL8nW1",
-      "rewritten": "密钥：[凭据 $T1]",
+      "rewritten": "密钥：[secret $T1]",
       "matches": [
         {
           "rule_id": "l2_context_secret",
@@ -424,7 +424,7 @@
     {
       "name": "l2_zh_access_token",
       "input": "访问令牌：tok_9f8e7d6c5b4a3210",
-      "rewritten": "访问令牌：[凭据 $T1]",
+      "rewritten": "访问令牌：[secret $T1]",
       "matches": [
         {
           "rule_id": "l2_context_secret",
@@ -442,7 +442,7 @@
     {
       "name": "l2_zh_private_key_hex64",
       "input": "私钥：e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-      "rewritten": "私钥：[凭据 $T1]",
+      "rewritten": "私钥：[secret $T1]",
       "matches": [
         {
           "rule_id": "l2_context_secret",
@@ -460,7 +460,7 @@
     {
       "name": "l2_zh_token_label",
       "input": "令牌：tk_9xK2mP7qR4vL8nW1",
-      "rewritten": "令牌：[凭据 $T1]",
+      "rewritten": "令牌：[secret $T1]",
       "matches": [
         {
           "rule_id": "l2_context_secret",
@@ -478,7 +478,7 @@
     {
       "name": "l2_markdown_bold_wrapping_colon",
       "input": "**密码：** Abc123!@#",
-      "rewritten": "**密码：** [凭据 $T1]",
+      "rewritten": "**密码：** [secret $T1]",
       "matches": [
         {
           "rule_id": "l2_context_secret",
@@ -496,7 +496,7 @@
     {
       "name": "l2_markdown_bold_label_only",
       "input": "**密码**：Xy9#kL2m",
-      "rewritten": "**密码**：[凭据 $T1]",
+      "rewritten": "**密码**：[secret $T1]",
       "matches": [
         {
           "rule_id": "l2_context_secret",
@@ -514,7 +514,7 @@
     {
       "name": "l2_markdown_bold_en_backtick",
       "input": "- **API Key**: `k9X2mP7qR4vL8nW1`",
-      "rewritten": "- **API Key**: `[凭据 $T1]`",
+      "rewritten": "- **API Key**: `[secret $T1]`",
       "matches": [
         {
           "rule_id": "l2_context_secret",
@@ -532,7 +532,7 @@
     {
       "name": "l2_next_line_value_zh",
       "input": "密码：\nAbc123!@#",
-      "rewritten": "密码：\n[凭据 $T1]",
+      "rewritten": "密码：\n[secret $T1]",
       "matches": [
         {
           "rule_id": "l2_context_secret",
@@ -550,7 +550,7 @@
     {
       "name": "l2_next_line_value_en_bold",
       "input": "**Access Token:**\ntok_9f8e7d6c5b4a3210",
-      "rewritten": "**Access Token:**\n[凭据 $T1]",
+      "rewritten": "**Access Token:**\n[secret $T1]",
       "matches": [
         {
           "rule_id": "l2_context_secret",
@@ -568,7 +568,7 @@
     {
       "name": "l2_paired_zh_slash",
       "input": "账号密码：admin / Xy9#kL2m",
-      "rewritten": "账号密码：admin / [凭据 $T1]",
+      "rewritten": "账号密码：admin / [secret $T1]",
       "matches": [
         {
           "rule_id": "l2_paired_password",
@@ -586,7 +586,7 @@
     {
       "name": "l2_paired_en_colon",
       "input": "login: admin:P@ssw0rd99",
-      "rewritten": "login: admin:[凭据 $T1]",
+      "rewritten": "login: admin:[secret $T1]",
       "matches": [
         {
           "rule_id": "l2_paired_password",
@@ -604,7 +604,7 @@
     {
       "name": "l2_paired_zh_inline_account_then_password",
       "input": "测试站登录账号：demo_qa，密码：Tr0ub4dor&3",
-      "rewritten": "测试站登录账号：demo_qa，密码：[凭据 $T1]",
+      "rewritten": "测试站登录账号：demo_qa，密码：[secret $T1]",
       "matches": [
         {
           "rule_id": "l2_context_secret",
@@ -622,7 +622,7 @@
     {
       "name": "l2_paired_zh_user_space_pw",
       "input": "用户名 demo_qa 密码 P@ssw0rd99",
-      "rewritten": "用户名 demo_qa 密码 [凭据 $T1]",
+      "rewritten": "用户名 demo_qa 密码 [secret $T1]",
       "matches": [
         {
           "rule_id": "l2_context_secret",
@@ -640,7 +640,7 @@
     {
       "name": "l2_env_unquoted_hash_comma_semicolon",
       "input": "DB_PASSWORD=p@ss#123,456;789",
-      "rewritten": "DB_PASSWORD=[凭据 $T1]",
+      "rewritten": "DB_PASSWORD=[secret $T1]",
       "matches": [
         {
           "rule_id": "l2_env_assignment",
@@ -664,7 +664,7 @@
     {
       "name": "l2_env_multiline_mixed",
       "input": "APP_HOST=staging.example.com\nexport OPENAI_API_KEY=sk-proj-a9K2mP7qR4vL8nW1xZ3cB6yH\nCLIENT_SECRET=\"s3cr3t!99\" # prod\nEMPTY_PASSWORD=\nDB_PASSWORD=a#b,c;d9!Z",
-      "rewritten": "APP_HOST=staging.example.com\nexport OPENAI_API_KEY=[凭据 $T1]\nCLIENT_SECRET=\"[凭据 $T2]\" # prod\nEMPTY_PASSWORD=\nDB_PASSWORD=[凭据 $T3]",
+      "rewritten": "APP_HOST=staging.example.com\nexport OPENAI_API_KEY=[secret $T1]\nCLIENT_SECRET=\"[secret $T2]\" # prod\nEMPTY_PASSWORD=\nDB_PASSWORD=[secret $T3]",
       "matches": [
         {
           "rule_id": "openai_api_key",
@@ -704,7 +704,7 @@
     {
       "name": "l2_en_keywords_suite",
       "input": "passwd=Xy9#kL2m\npwd: s3cr3t!99\nclient_secret: k9X2mP7qR4vL8nW1",
-      "rewritten": "passwd=[凭据 $T1]\npwd: [凭据 $T2]\nclient_secret: [凭据 $T3]",
+      "rewritten": "passwd=[secret $T1]\npwd: [secret $T2]\nclient_secret: [secret $T3]",
       "matches": [
         {
           "rule_id": "l2_env_assignment",
@@ -744,7 +744,7 @@
     {
       "name": "l3_zh_password_6_digits",
       "input": "测试站密码：847291",
-      "rewritten": "测试站密码：[凭据 $T1]",
+      "rewritten": "测试站密码：[secret $T1]",
       "matches": [
         {
           "rule_id": "l3_zh_numeric_password",
@@ -762,7 +762,7 @@
     {
       "name": "l3_zh_paired_6_digits",
       "input": "账号密码：admin / 123456",
-      "rewritten": "账号密码：admin / [凭据 $T1]",
+      "rewritten": "账号密码：admin / [secret $T1]",
       "matches": [
         {
           "rule_id": "l3_zh_numeric_password",
@@ -833,8 +833,8 @@
     },
     {
       "name": "allow_already_rewritten_handle",
-      "input": "测试站密码：[凭据 $T1]",
-      "rewritten": "测试站密码：[凭据 $T1]",
+      "input": "password: [secret $T1]\n测试站密码：[凭据 $T2]",
+      "rewritten": "password: [secret $T1]\n测试站密码：[凭据 $T2]",
       "matches": []
     }
   ]

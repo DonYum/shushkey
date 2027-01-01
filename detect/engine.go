@@ -356,7 +356,7 @@ func (e *Engine) buildManualRewrite(input string, bStart, bEnd, uStart, uEnd int
 	}
 	label := opts.Label
 	if label == "" {
-		label = "手动标记凭据"
+		label = "Manual secret"
 	}
 	phFn := opts.Placeholder
 	if phFn == nil {
@@ -666,7 +666,7 @@ func (e *Engine) scanL2L3(prep *preprocessed, excluded []charSpan, out *[]candid
 			continue
 		}
 
-		// 4B: Paired credentials (账号密码：user / pw, login: user:pw).
+		// 4B: Paired credentials (e.g. login: user:pw or CJK keyword pairs like "account/password: user / pw").
 		consumed := e.scanPairedLine(prep, ln, excluded, out)
 
 		// 4C: Inline & next-line Chinese/English context keywords.

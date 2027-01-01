@@ -1,67 +1,69 @@
-# 01｜立项背景与真实痛点拆解
+# 01: Background and Problem Breakdown
 
-## 1. 起源：一个生产级多智能体平台上的真实死锁
+English | [简体中文](../zh-CN/research/01-background-and-problem.md)
 
-`shushkey` 并非出于抽象的安全构想，而是诞生于一个真实运行的**工单驱动型多智能体协作平台**（团队成员在工单/评论线程里协作，指派多个不同的编码与浏览器自动化 Agent 执行研发、排查、回归测试任务）。
+## 1. Origin: A Real Deadlock in a Production Multi-Agent Platform
 
-平台上线后，团队成员很快在日常协作中密集遇到一个极其破坏体验的死锁：
+`shushkey` did not originate as an abstract security exercise; it grew out of a real production **issue-driven multi-agent collaboration platform** where human teammates collaborate in issue/comment threads and assign coding and browser-automation agents to investigate bugs, build features, and run end-to-end regressions.
 
-> **不给凭据，Agent 根本干不了活；把凭据贴进评论，平台提醒泄密风险、模型又直接拒干。**
+Shortly after rollout, teams repeatedly ran into a workflow-breaking deadlock:
 
-典型触发场景非常普通、也非常高频：
-- 测试或产品同事提了一个前端缺陷排查或端到端回归工单，让浏览器自动化 Agent（如 Playwright）登录内部测试站复现问题；
-- Agent 执行到登录页后停下，提示需要测试环境的用户名与密码；
-- 同事顺手在评论区回复了测试账号与密码；
-- 结果出现双重灾难：
-  1. **明文永久落盘**：密码原文直接进了工单评论表、活动流与上下文历史，后续同步给其他 Agent、生成摘要或压缩历史时反复暴露；
-  2. **模型当场拒单**：即便同事已经明确说“这是测试账号，请继续”，底层编码模型（如 Codex、Claude 等）的安全策略仍然拒绝处理对话正文里出现的明文密码，或者因历史提示词自我锁定反复要求人工代劳，导致整个自动化流程瘫痪。
+> **Without credentials, the agent cannot complete the task; paste credentials into the comment thread, and the platform warns of secret exposure while the model refuses to act.**
 
-### 真实线上观测样本（14 天排查摘要）
+The trigger scenario is mundane and high-frequency:
+- A QA or product teammate files a frontend bug or E2E regression issue and asks a browser-automation agent (e.g., Playwright) to log in to an internal staging site to reproduce it;
+- The agent reaches the login form and stops, asking for staging credentials;
+- The teammate replies in the comment thread with the staging username and password;
+- Two failures occur at once:
+  1. **Permanent plaintext persistence**: The raw password enters the comment database, activity feed, and conversation history, leaking repeatedly whenever context is synced to other agents, summarized, or compacted;
+  2. **Immediate model refusal**: Even when the user explicitly writes "this is a test account, please proceed," underlying coding models (such as Codex or Claude) refuse to handle plaintext passwords in conversation text—or enter a self-reinforcing refusal loop—stalling the entire automated workflow.
 
-在对生产环境连续 14 天的工单历史进行只读排查后，我们确认这并非个别用户的孤例，而是系统性结构缺口：
+### Production Observation Sample (14-Day Read-Only Audit)
 
-- **拒单高频发生**：仅 14 天内就出现了 **13 个独立工单、累计 20 条 Agent 拒单回复**（其中绝大部分触发于 Codex 在评论正文里看到明文密码/凭据后拒绝执行，另有少量来自其他模型）。
-- **事后弹窗拦不住也救不了**：平台原本在提交阶段做了“疑似凭据二次确认弹窗”（返回 `409 secret_suspected` 让人确认是否继续发送）。但在没有安全替代通道的情况下，用户为了推进工作只能点“仍然发送”，结果排查发现用户两条包含密码的评论最终依然**以明文落库**，既没有挡住泄密，也没有解除后续的模型拒单。
-- **单向“禁止传输凭据”绝对不可行**：平台刚推广落地，如果粗暴封死聊天里的凭据发送通道，就会把“以前大家能顺手干完的事”彻底堵死，直接劝退业务与研发用户。
+A read-only audit of 14 consecutive days of production issue history confirmed this is a systemic architectural gap rather than an isolated edge case:
 
----
-
-## 2. 为什么这必须是一个独立的通用模块，而不是单一平台的临时补丁
-
-在讨论最初，我们曾考虑只给单一平台写一个临时止血补丁（例如放宽提示词或临时屏蔽校验）。但很快发现两个更本质的事实：
-
-1. **这是所有多智能体系统（MAS）的共性难题**：
-   只要一个系统允许「多人 + 多 Agent」在同一个工单、频道或对话线程里协作（无论是 Coding Agent、QA Agent、Ops Agent 还是通用工作流平台），就必然会遇到**非提前配置、生命周期极短、仅针对当前任务和特定 Agent 的临时凭据交接**问题。
-2. **核心机制完全可以与宿主平台解耦**：
-   - 输入侧的敏感内容检测与句柄改写规则；
-   - 临时凭据的加密托管、作用域能力令牌、短 TTL / 单次运行 / 阅后即焚状态机与审计链；
-   - 消费侧的受控子进程注入（`exec`）、受限临时文件交付（`0600` file）与多编码流式输出脱敏；
-
-   这些核心能力天然可以抽象为一个**独立的 Go 核心库 + 薄 CLI / 适配层**。宿主平台（如工单系统、IM、Agent 编排器）只需通过 Go module 嵌入核心库、复用自己已有的数据库与主密钥、在前端输入框和 Agent 调度层做薄适配，就能获得完整能力；外部开发者也能直接独立使用 CLI 或将其嵌入自己的 MAS。
+- **High refusal frequency**: In just 14 days, **13 distinct issues produced 20 agent refusal replies** (mostly triggered when Codex saw plaintext passwords/credentials in comments, plus several from other models).
+- **Post-hoc warning modals neither prevent leaks nor unblock agents**: The platform initially added a submit-time "suspected secret confirmation modal" (returning `409 secret_suspected`). Without a safe alternative channel, users clicked "Send anyway" to keep work moving—leaving plaintext passwords persisted in the database while still triggering model refusals.
+- **Hard-blocking credential sharing is not viable**: Blocking credentials outright breaks workflows teams rely on daily and drives users away from the platform.
 
 ---
 
-## 3. 检验设计成败的「两道核心试金石」
+## 2. Why This Must Be a Standalone Reusable Module Instead of a One-Off Patch
 
-在进入行业调研前，团队先立下了两道非常具体的工程验收标准——**比“支持多少种密钥后端”更能检验这套方案是否真正解决多智能体协作痛点**：
+We initially considered a quick host-specific patch (such as relaxing prompts or suppressing warnings), but quickly identified two deeper realities:
 
-### 试金石 A：任务跑到一半，普通成员补一次授权，能否免重启继续？
-- 现实中，绝大多数临时凭据并不是在建单时就想得起来的，而是 Agent 跑到第 5 步（例如打开测试站登录页、连测试库、调沙盒 API）才发现缺凭据。
-- 如果补凭据必须杀掉当前任务、改环境变量、重启容器或重新排队，用户一定还是会退回直接把密码贴进聊天框。
-- 因此，**“运行中热补授权 + 原任务免重启继续执行”**必须作为 V1 的头号端到端验收场景。
+1. **This is a universal multi-agent system (MAS) problem**:
+   Any system where multiple humans and multiple agents collaborate inside shared issues, channels, or threads (coding, QA, ops, or workflow platforms) faces **ad-hoc, short-lived, task- and agent-scoped credential handoffs** that cannot be pre-configured in advance.
+2. **The core mechanism decouples cleanly from any host**:
+   - Input-side secret detection and handle rewriting rules;
+   - Encrypted ephemeral storage, scoped capability tokens, short-TTL / single-use / lifecycle state machine, and immutable audit logging;
+   - Consumption-side controlled subprocess injection (`exec`), restricted temporary file delivery (`0600` file), and multi-encoding streaming output redaction.
 
-### 试金石 B：同一工单换人或换 Agent 后，旧授权还能不能用？
-- 在单机开发者工具里，环境变量或本地 Vault 默认同机同目录共享；在单会话平台里，权限绑死在单一聊天会话上。
-- 但在多智能体协作平台里，同一张工单经常会发生：**改派给另一个 Agent、衍生子任务、复制工单、多人围观评论区**。
-- 如果任何人或另一个 Agent 只要看见评论里的 `T1` 两个字就能拿到密码，那么占位符就退化成了另一种明文泄露。
-- 因此，**授权必须清晰绑定到「工单 + 指定目标 Agent + 本次运行/短时间窗」**：同一次运行内允许重试，但改派、复制工单、或另一个 Agent 拿同一个 `T1` 请求消费时必须当场被拒。
+   These primitives belong in an **independent Go core library + thin CLI / adapter layer**. Host platforms (issue trackers, IM tools, agent orchestrators) can embed the Go module, reuse their existing database and master keys, and add thin UI/scheduler glue; external developers can also use the standalone CLI directly or embed it into their own MAS.
 
 ---
 
-## 4. 顺带明确的三条产品原则
+## 3. Two Core Litmus Tests for Evaluating Any Design
 
-在调研之前即已达成共识的三条用户视角原则（后来也全部被行业调研与社区反馈强烈印证）：
+Before surveying the industry, we established two concrete engineering acceptance tests—far more decisive than "how many secret backends are supported":
 
-1. **迎合人的直觉，而不是教育人去后台配 Vault**：人最自然的动作就是在对话框里粘贴测试账号和密码。系统应该在**粘贴/输入当下（早于草稿落盘）**无缝接管并转为短句柄，同时把手动框选/录入做成一等公民（覆盖 `123456` 这类低熵短密码）。
-2. **绝不静默改写、绝不把用户拦死**：检测到凭据时展示改写前后预览（正文保留语义标签，如 `密码：[凭据 $T1]`），允许一键取消或原样发送；转存失败时保留草稿编辑状态，绝不静默退回明文发送。
-3. **让人一眼看清授权边界**：用户授权时能用自然语言看清「这次给谁、做什么、多久有效」（例如“仅某 Agent 本次运行可用于测试站登录，2 小时后自动作废”）。
+### Litmus Test A: Can a human issue a mid-run grant so the running agent continues without restarting?
+- In practice, most temporary credentials are not anticipated when creating an issue; the agent discovers what is missing halfway through (hitting a staging login screen, test database, or sandbox API).
+- If supplying a credential requires killing the run, changing environment variables, restarting containers, or re-queuing the task, users will inevitably fall back to pasting plaintext into chat.
+- Therefore, **"mid-run hot grant + resume without restarting"** must be the #1 V1 end-to-end acceptance test.
+
+### Litmus Test B: If the same issue is reassigned to another person or agent, does the old grant still work?
+- Local developer tools share environment variables or vaults across the machine; single-session platforms tie access to one chat session.
+- In multi-agent collaboration, an issue is routinely **reassigned to another agent, split into sub-tasks, duplicated, or viewed by multiple participants**.
+- If any other agent can simply copy `T1` from the comment thread and retrieve the secret, placeholders degenerate into another form of plaintext leak.
+- Therefore, **grants must bind strictly to `(issue/scope, target_agent, run_window)`**: retries within the same run succeed, while reassignment, issue duplication, or another agent presenting `T1` must be denied on the spot.
+
+---
+
+## 4. Three Guiding Product Principles
+
+Three user-centered principles agreed upfront (and later strongly validated by industry research and community feedback):
+
+1. **Meet human intuition instead of lecturing users to pre-configure a vault**: Pasting a staging login into chat is the natural human reflex. The system should intercept **at paste/input time (before draft persistence)** to rewrite into a short handle, while making manual selection/entry a first-class control (covering low-entropy short passwords like `123456`).
+2. **Never rewrite silently and never trap the user**: Show a before/after diff preserving semantic labels (e.g., `Password: [secret $T1]`), allow one-click cancel or send-as-is, and on vault-save failure preserve the editor state without ever silently falling back to plaintext submission.
+3. **Make authorization boundaries legible at a glance**: Display grants in plain language stating **who gets access, for which task, what it can do, and when it expires** (e.g., "Only Agent X on this run may use this secret; expires automatically in 2 hours").
