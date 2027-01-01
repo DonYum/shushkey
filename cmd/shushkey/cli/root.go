@@ -33,7 +33,7 @@ func NewRootCmd() *cobra.Command {
 	cfg := new(config)
 	root.PersistentFlags().StringVar(&cfg.host, "host", os.Getenv("SHUSHKEY_HOST_URL"), "host URL (SHUSHKEY_HOST_URL)")
 	root.PersistentFlags().StringVar(&cfg.scope, "scope", os.Getenv("SHUSHKEY_SCOPE_ID"), "scope identifier (SHUSHKEY_SCOPE_ID)")
-	root.AddCommand(cfg.add(), cfg.manage("audit"), cfg.manage("revoke"), cfg.consume("exec"), cfg.consume("file"), serve())
+	root.AddCommand(cfg.add(), cfg.manage("audit"), cfg.manage("revoke"), cfg.consume("exec"), cfg.consume("file"), serve(), scan())
 	return root
 }
 func (cfg *config) add() *cobra.Command {

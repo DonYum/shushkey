@@ -135,3 +135,36 @@ func TestLifecycle(t *testing.T) {
 	}
 	check("T4", vault.StatusExpired)
 }
+
+func TestOriginRequiredOnlyForRestrictedGrant(t *testing.T) {
+	key := make([]byte, 32)
+	store, err := local.Open(t.TempDir()+"/store", key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seal, err := vault.NewAESGCMSealer(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	v := vault.Vault{Store: store, Sealer: seal}
+	human := vault.Actor{Type: "human", ID: "user", WorkspaceID: "w", ScopeID: "s"}
+	agent := vault.Actor{Type: "agent", ID: "agent", WorkspaceID: "w", ScopeID: "s", RunID: "r"}
+	const origin = "https://example.com"
+	for _, allowed := range [][]string{nil, {origin}, {"", origin}} {
+		g := vault.Grant{ScopeID: "s", Kind: vault.KindGeneric, TargetAgentID: "agent", AllowedOrigins: allowed, SingleUse: true}
+		s, err := v.Create(t.Context(), human, g, []byte("fixture"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		request := ""
+		if len(allowed) > 0 {
+			if x, err := v.Resolve(t.Context(), agent, s.Handle, ""); err != vault.ErrOrigin || len(x.Plaintext) != 0 {
+				t.Fatalf("missing origin for %q: %v", allowed, err)
+			}
+			request = origin
+		}
+		if _, err = v.Resolve(t.Context(), agent, s.Handle, request); err != nil {
+			t.Fatal(err)
+		}
+	}
+}

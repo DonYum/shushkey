@@ -37,8 +37,8 @@ func encode(values map[string][]byte, format string) ([]byte, error) {
 	var out bytes.Buffer
 	for _, k := range names {
 		v := values[k]
-		if bytes.IndexByte(v, 0) >= 0 {
-			return nil, errors.New("dotenv cannot encode NUL")
+		if bytes.ContainsAny(v, "\x00\r\n") {
+			return nil, errors.New("dotenv cannot encode NUL or line breaks")
 		}
 		// Prefer literal quotes to preserve backslashes and embedded # characters.
 		quote := byte('\'')

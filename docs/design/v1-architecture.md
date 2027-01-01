@@ -40,12 +40,12 @@ shushkey/
 ├── store/
 │   └── local/                   # 单机加密文件存储（纯 Go，支撑独立 CLI 与 Demo）
 ├── cmd/
-│   └── shushkey/                # 单二进制 CLI（薄 cobra 壳；导出 NewRootCmd() 供宿主 CLI 嵌入）
+│   └── shushkey/                # main 包构建独立 CLI，cli 子包导出 NewRootCmd()
 └── js/
     └── detect/                  # [0 运行时依赖] 纯 TypeScript 同步前端检测与预览辅助包（<10KB）
 ```
 
-**依赖红线**：`detect`、`vault`、`token`、`redact`、`runner`、`hostapi` 六个核心包 **100% 仅依赖 Go 标准库**，保证安全基础库极易审计、零供应链负担。
+**依赖红线**：`detect`、`vault`、`token`、`redact`、`runner`、`hostapi`、`store/local`、`rules` 仅允许依赖 Go 标准库和仓库内部包。CI 检查包括测试在内的传递依赖。
 
 ---
 
@@ -151,7 +151,7 @@ type Sealer interface {
    - `status == active` 且 `now < expires_at`（否则 `410 secret_expired` / `410 secret_revoked` / `410 secret_consumed`）；
    - `secret.target_agent_id == token.aid`（**换 Agent 拿同一个 `T1`/`T2` → 立即 `403 scope_agent_mismatch`**）；
    - 若 `secret.run_id != ""`：`secret.run_id == token.rid`（**改派/复制工单/旧运行 → 立即 `403 scope_run_mismatch`**）；
-   - 若有 `allowed_origins` 且请求携带了 `origin`：`origin` 精确匹配白名单（否则 `403 origin_not_allowed`）；
+   - `allowed_origins` 非空时，`origin` 必须非空且精确匹配白名单，否则返回 `403 origin_not_allowed`。未配置白名单时允许省略来源；
    - `max_reads == 0 || read_count < max_reads`；
 5. 校验通过后，原子递增 `read_count`（若 `single_use` 触发则同步置 `consumed` 并物理清空 `ciphertext`），用 AAD 解密明文，仅在本次 HTTPS 响应体中返回（响应头强制 `Cache-Control: no-store`），并写 `resolve_ok` 审计。
 
@@ -175,6 +175,8 @@ type Sealer interface {
 
 ### 5.1 统一规则真源（`rules/rules.json` + `rules/golden_test.json`）
 Go `detect/` 与 TypeScript `js/detect/` 共享同一份 `rules/rules.json`，并运行同一套 `golden_test.json`（CI 强制两边输出字节级一致的匹配区间与改写结果）。
+
+对会触发 GitHub Secret Scanning 的合成样本，统一将输入拆成 `input_parts`、期望匹配值拆成 `value_parts`，在 Go 和 TS 测试运行时按顺序无分隔拼接。禁止提交真实凭据。两端同时校验原文的 UTF-8 字节偏移（`byte_start/end`）与 UTF-16 码元偏移（`utf16_start/end`），均为从零开始的半开区间。含中文、零宽字符或代理对时也要能按两组偏移还原原值。
 
 **三层检测流水线**：
 1. **预处理归一化**：NFKC 归一化 + 去除零宽字符（规避 `Presidio #2396`）+ CJK 边界感知（规避 `Presidio PR #2454`）；同时保留原始字符偏移映射用于精准改写。
@@ -209,11 +211,13 @@ Go `detect/` 与 TypeScript `js/detect/` 共享同一份 `rules/rules.json`，�
 ## 6. 消费执行与多编码流式脱敏（`runner/` + `redact/`）
 
 ### 6.1 核心 CLI 命令（独立二进制 `shushkey` + 宿主内置子命令）
+`cmd/shushkey` 保留 `main` 包，支持标准的 `go build ./cmd/shushkey` 与 `go install ./cmd/shushkey`。宿主 CLI 导入 `github.com/DonYum/shushkey/cmd/shushkey/cli`，通过 `root.AddCommand(cli.NewRootCmd())` 复用命令树。`scan` 在本地读取输入并输出脱敏元数据，无需连接宿主。
+
 ```bash
 # 1. 单条子命令环境变量注入 + 11 编码流式脱敏（绝不包住外层 Agent）
 shushkey exec --map TEST_PASS=T1 --map API_KEY=T2 -- pytest tests/login.spec.ts
 
-# 2. 临时 0600 文件注入（支持 raw / dotenv，命令退出即物理删除）
+# 2. 临时 0600 文件注入（支持 raw / dotenv，命令退出时覆写并删除）
 shushkey exec --file-map CRED_FILE=T1 -- python3 scripts/run.py
 
 # 3. 原生无缝桥接 Playwright MCP --secrets <dotenv>
@@ -226,7 +230,7 @@ shushkey file --format dotenv --map LOGIN_PASSWORD=T1 --ttl 5m
 ### 6.2 进程执行安全底线（`runner/`）
 - **严格 PATH 解析（防 `2password #11`）**：自实现可执行文件查找，明确跳过相对路径 `.` 与当前工作目录（`cwd`），防止恶意仓库投放同名假二进制窃取令牌或环境变量。
 - **最小环境暴露**：仅将 `--map` 显式指定的键注入该单条子命令，并从子进程环境**剥离 `SHUSHKEY_CAPABILITY_TOKEN`**（防止被包装的第三方脚本反向读取能力令牌去拉其他句柄！）。
-- **临时文件零残留**：`0600` 权限创建于受限目录（Linux 优先 `/dev/shm` 或 `0700` 私有临时目录，兼容容器内路径），注册信号处理（`SIGINT`/`SIGTERM`）与进程组退出钩子，退出时覆写清零并 `unlink`。
+- **临时文件清理**：`0600` 权限创建于受限目录（`0700` 私有临时目录），注册信号处理（`SIGINT`/`SIGTERM`）与进程组退出钩子，退出时覆写清零并 `unlink`。dotenv 拒绝原始 CR、LF 与 NUL。SIGKILL 或断电可能绕过清理。
 
 ### 6.3 11 编码流式 Aho-Corasick 脱敏器（`redact/`）
 - **编码展开集合（对标 HASP）**：
