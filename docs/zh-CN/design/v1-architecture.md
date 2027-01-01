@@ -11,7 +11,7 @@
 ## 1. 目标与非目标
 
 ### 1.1 V1 必须达成的端到端验收目标
-1. **早于草稿的无感接管 + 一等手动入口**：用户在聊天/工单输入框粘贴或输入密码、`.env` 或账号密码对时，在内容进入草稿自动保存、标题生成、上下文压缩与数据库之前即完成检测与预览改写，正文仅保留带语义标签的极短句柄（如 `测试站密码：[凭据 $T1]`）；漏检的低熵短密码可通过一等手动框选按钮一键转存。
+1. **早于草稿的无感接管 + 一等手动入口**：用户在聊天/工单输入框粘贴或输入密码、`.env` 或账号密码对时，在内容进入草稿自动保存、标题生成、上下文压缩与数据库之前即完成检测与预览改写，正文仅保留带语义标签的极短句柄（如 `测试站密码：[secret $T1]`；如需 `[凭据 $T1]` 等中文格式，可通过 Go 的 `Placeholder` 或 TS 的 `placeholder` 自定义，旧文本中的 `[凭据 $T1]` 仍可识别并跳过）；漏检的低熵短密码可通过一等手动框选按钮一键转存。
 2. **任务运行中途免重启补授权（试金石 A）**：Agent 执行到一半缺凭据时，普通团队成员在对话线程中补发一次临时授权（生成 `$T2`），原任务无需重启容器或重建会话，直接调用 `shushkey exec` / `shushkey file` 拉取解密并继续完成。
 3. **多 Agent 协作严格作用域隔离（试金石 B）**：默认授权强绑定 `(workspace, task/thread, target_agent, run_window)`；同次运行内允许重试，但**改派给其他 Agent、复制工单或另一 Agent 复制 `$T1` 文本发起请求一律拒绝**。
 4. **通用非 HTTP 消费 + 多编码防回流**：通过单条子命令 `exec`、`0600` 临时文件（含 `--format dotenv` 无缝对接 Playwright MCP `--secrets`）覆盖浏览器登录、数据库、SSH 与测试脚本；`exec` 对 `stdout`/`stderr` 实施 **11 种编码流式 Aho-Corasick 脱敏**。
@@ -77,7 +77,7 @@ const (
     StatusConsumed Status = "consumed" // 单次读后失效
     StatusRevoked  Status = "revoked"  // 人工主动撤销
     StatusExpired  Status = "expired"  // 超过 TTL
-    StatusPurged   Status = "purged"   // 密文已物理清零
+    StatusPurged   Status = "purged"   // 失效后显式 Purge 清理
 )
 ```
 
@@ -91,7 +91,7 @@ const (
 | `handle` | string | 作用域内单调递增短标签：`T1`, `T2`, `T3`…（**绝不随页面刷新重置复用**，规避 `pasteshield #175`） |
 | `label` | string | 给人和 Agent 看的语义标签（如 `测试站密码`、`DB_PASSWORD`），不含明文 |
 | `kind` | Kind | 凭据类型 |
-| `ciphertext` | []byte | AES-256-GCM 密文（`Sealer.Seal(plaintext, aad)`）；撤销/过期清理后置空并标 `purged` |
+| `ciphertext` | []byte | AES-256-GCM 密文（`Sealer.Seal(plaintext, aad)`）；撤销（`revoked`）、过期（`expired`）或耗尽（`consumed`）时即清零密文，仅在显式调用 `Purge` 后转为 `purged` |
 | `target_agent_id` | string | **必填**，仅允许该目标 Agent 消费 |
 | `run_id` | string | 可选；若非空则进一步锁死单次运行（同次运行内允许重试） |
 | `allowed_origins` | []string | 可选，站点源白名单（如 `["https://staging.example.com"]`），供浏览器工具核验 |
@@ -161,7 +161,7 @@ type Sealer interface {
 ### 4.3 运行中免重启热补授权闭环
 1. Agent 运行到第 5 步发现缺少登录密码，在评论里回复请求成员补充；
 2. **人类成员**在输入框粘贴密码或手动框选 → 前端早于草稿调用 `POST /v1/secrets`（携带**人类登录态**，宿主强制校验操作者为人类成员，绝不接受 Agent 令牌），指定 `scope_id`、`target_agent_id`（默认当前正在执行的 Agent）、`run_id`（可选绑定当前活跃运行）与 TTL → 返回新句柄 `T2`；
-3. 评论正文写入 `测试站密码：[凭据 $T2]`；
+3. 评论正文写入 `测试站密码：[secret $T2]`；
 4. 正在运行中的 Agent 收到新评论通知，直接用**已有的 `SHUSHKEY_CAPABILITY_TOKEN`** 执行 `shushkey exec --map TEST_PASS=T2 -- ...` → 命中第 4.2 节校验当场解密成功 → **原任务免重启直接继续！**
 
 ### 4.4 开放 4 接口 Host HTTP 规范（`hostapi/`）
@@ -205,7 +205,7 @@ Go `detect/` 与 TypeScript `js/detect/` 共享同一份 `rules/rules.json`，�
 1. **同步就绪 + 捕获阶段拦截**：`js/detect` 零异步加载，同步绑定编辑器（含**工单标题框**与**评论/描述框**）的 `paste` 捕获事件，在明文写入草稿自动保存、云端同步、标题生成（如 `chattitle`）与上下文压缩之前即截断并弹出内联预览条；同时监听 `.env`/`.pem`/`.key` 文件粘贴与拖放（规避 `pasteshield #85`）。
 2. **一等手动入口**：输入框工具栏常驻「插入/标记临时凭据」按钮，且选中任意文本可一键转为临时凭据（彻底兜底 `123456` 这类低熵短密码）。
 3. **透明预览与自然语言授权摘要**：
-   - 展示改写前后对比，保留语义标签：`登录密码：[凭据 $T1]`；
+   - 展示改写前后对比，保留语义标签：`登录密码：[secret $T1]`（默认格式；如需中文 `[凭据 $T1]` 可通过 Go 的 `Placeholder` 或 TS 的 `placeholder` 自定义，旧文本中的中文占位符仍可识别并跳过）；
    - 明确展示授权范围：「仅 `<目标 Agent>` 在本工单本次运行可用，2 小时后自动作废」；
    - 提供「转为临时凭据（推荐）」与「原样发送」两个按钮；点击「原样发送」后在当前编辑会话记录该片段 hash，按 Enter 发送时**不再二次拦停**（规避 `pasteshield #103`）；
    - **Fail-Closed**：调用 `POST /v1/secrets` 失败时，保留编辑器原文编辑状态并报错，**严禁静默退回明文提交**。
@@ -285,7 +285,7 @@ shushkey file --format dotenv --map LOGIN_PASSWORD=T1 --ttl 5m
   - 子进程环境不包含 `SHUSHKEY_CAPABILITY_TOKEN`；当前目录放同名恶意脚本不执行（`2password #11` 回归测试）。
 - **脱敏回归测试**：11 种编码全命中；chunk 跨边界截断仍完整脱敏；子串嵌套最长优先（`browser-use #4609`）；短串不破坏 `[ref=e24]`（`playwright-mcp #1106`）；10MB 随机流吞吐基准测试。
 - **端到端验收场景**：
-  1. 粘贴含密码评论 → 草稿与 DB 零明文 → 评论显示 `密码：[凭据 $T1]` → Agent `exec` 消费成功且输出已脱敏；
+  1. 粘贴含密码评论 → 草稿与 DB 零明文 → 评论显示 `密码：[secret $T1]` → Agent `exec` 消费成功且输出已脱敏；
   2. 任务运行中途人工补授权 `$T2` → 运行中 Agent 免重启直接消费 `$T2` 完成任务；
   3. 同一工单改派给第二个 Agent → 拿 `$T1`/`$T2` 调用当场返回 `403 scope_agent_mismatch`。
 

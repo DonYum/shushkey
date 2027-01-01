@@ -77,7 +77,7 @@ const (
     StatusConsumed Status = "consumed" // Invalidated after single-use resolution
     StatusRevoked  Status = "revoked"  // Manually revoked by operator
     StatusExpired  Status = "expired"  // Past TTL
-    StatusPurged   Status = "purged"   // Ciphertext physically cleared
+    StatusPurged   Status = "purged"   // Explicitly purged after invalidation
 )
 ```
 
@@ -91,7 +91,7 @@ Key fields (corresponding to a foreign-key-free host table `ephemeral_secrets` f
 | `handle` | string | Monotonically increasing short label within the scope: `T1`, `T2`, `T3`… (**never reset or reused on page refresh**, avoiding `pasteshield #175`) |
 | `label` | string | Human- and agent-readable semantic label (e.g., `Staging password`, `DB_PASSWORD`), never containing plaintext |
 | `kind` | Kind | Secret category |
-| `ciphertext` | []byte | AES-256-GCM ciphertext (`Sealer.Seal(plaintext, aad)`); cleared and marked `purged` on revocation/expiry cleanup |
+| `ciphertext` | []byte | AES-256-GCM ciphertext (`Sealer.Seal(plaintext, aad)`); cleared on revocation (`revoked`), expiry (`expired`), or consumption (`consumed`), and transitions to `purged` only on explicit `Purge` |
 | `target_agent_id` | string | **Required**; only this target agent may resolve the secret |
 | `run_id` | string | Optional; when non-empty, further pins the grant to a single run (retries within the same run are allowed) |
 | `allowed_origins` | []string | Optional origin allowlist (e.g., `["https://staging.example.com"]`) for browser adapter verification |

@@ -25,7 +25,7 @@ printf '%s\n' 'DB_PASSWORD=demo-42!Example' | ./shushkey scan --json
 ./shushkey scan ./docs
 ```
 
-`scan` reads from standard input (no arguments or `-`), files, or directories. It never rewrites files, contacts a host, or creates grants. Output contains only the path, 1-based line number, rule ID, fingerprint, and 0-based half-open offsets `[start,end)` (`byte_*` for UTF-8 bytes and `utf16_*` for UTF-16 code units). Fingerprints use a fresh per-invocation random HMAC-SHA256 key truncated to 96 bits, suitable only for deduplication within a single invocation. Avoid placing sensitive data in file paths.
+`scan` reads from standard input (no arguments or `-`), files, or directories. It never rewrites files, contacts a host, or creates grants. Output contains only the path, 1-based line number, rule ID, fingerprint, and 0-based half-open offsets `[start,end)` (`byte_*` for UTF-8 bytes and `utf16_*` for UTF-16 code units). Each invocation generates a fresh 32-byte key. The fingerprint is the first 96 bits of the HMAC-SHA256 output, suitable only for deduplication within a single invocation. Avoid placing sensitive data in file paths.
 
 Directory walks skip `.git` directories, symlinks, and special files. Each input is capped at 4 MiB; exceeding the limit or encountering a read error exits non-zero, so scan large trees in batches. Detection follows the match-count, line-length, and PEM-length bounds in [rules/rules.json](rules/rules.json) and may miss matches outside those bounds. Matches still exit 0; `--json` outputs `[]` when nothing matches.
 
