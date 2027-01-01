@@ -41,8 +41,17 @@ or interruption. The operator can run `shushkey revoke T1` to stop future reads.
 Revocation cannot recall already delivered values. File wiping is best effort
 on journaling filesystems, snapshots and SSDs. Abrupt termination such as
 SIGKILL bypasses cleanup. For execution, use a trusted child and trusted PATH.
+PATH lookup checks symlink targets against the working directory and retains
+the selected alias for multicall binaries and virtual environments.
 An explicit path is honored. Output masking covers common representations,
 and cannot contain deliberate exfiltration.
+
+All three dotenv delivery modes use the same conservative quoting rules.
+Values must be single-line UTF-8 without NUL, doubled or trailing backslashes,
+or braced variable references. An apostrophe requires double quotes, so the
+value must then contain no double quote, backslash, dollar sign or backtick.
+Use a raw file for values outside this subset. Rejection happens after
+resolution and can consume a single-use grant.
 
 ## Host wire format
 

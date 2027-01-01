@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"unicode/utf8"
 )
 
 var nameRE = regexp.MustCompile(`^[a-zA-Z_][a-zA-Z0-9_]*$`)
@@ -40,11 +41,17 @@ func encode(values map[string][]byte, format string) ([]byte, error) {
 		if bytes.ContainsAny(v, "\x00\r\n") {
 			return nil, errors.New("dotenv cannot encode NUL or line breaks")
 		}
-		// Prefer literal quotes to preserve backslashes and embedded # characters.
+		// Some readers interpolate braced variables even inside single quotes.
+		// A doubled or trailing backslash may be decoded or consume the delimiter.
+		if !utf8.Valid(v) || bytes.Contains(v, []byte("${")) ||
+			bytes.Contains(v, []byte("\\\\")) || bytes.HasSuffix(v, []byte("\\")) {
+			return nil, errors.New("ambiguous dotenv value; use raw format")
+		}
 		quote := byte('\'')
 		if bytes.IndexByte(v, quote) >= 0 {
+			// Double quotes enable escape sequences and shell expansions.
 			quote = '"'
-			if bytes.ContainsAny(v, "\"") || bytes.Contains(v, []byte(`\n`)) || bytes.Contains(v, []byte(`\r`)) {
+			if bytes.ContainsAny(v, "\"\\$`") {
 				return nil, errors.New("ambiguous dotenv quoting")
 			}
 		}

@@ -43,7 +43,9 @@ func LookPath(name string) (string, error) {
 		}
 		parent, err := os.Stat(filepath.Dir(real))
 		if err == nil && !os.SameFile(cwd, parent) {
-			return real, nil
+			// Validate the target, but execute the selected pathname. Multicall
+			// programs and virtual environments use this alias as argv[0].
+			return p, nil
 		}
 	}
 	return "", exec.ErrNotFound
