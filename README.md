@@ -81,6 +81,7 @@ Agent 通过 shushkey exec / shushkey file（0600 临时文件）按需注入单
 - [04｜三条技术路线横向对比与 5 大场景实测反馈](./docs/research/04-architecture-tradeoffs.md)
 - [05｜差异化定位、安全圈 3 大质疑与命名核验](./docs/research/05-positioning-security-and-naming.md)
 - [06｜V1 架构与产品设计底线清单](./docs/research/06-v1-design-principles.md)
+- [07｜浏览器 / Playwright Agent 自动登录专项调研](./docs/research/07-browser-agent-login-secrets.md)
 
 ---
 

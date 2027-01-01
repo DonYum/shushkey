@@ -16,8 +16,9 @@
 | [02-industry-landscape.md](./02-industry-landscape.md) | 行业 4 大流派全景 + 20+ 代表项目对照表（含核心机制、X/GitHub 传播亮点、已知 CVE/issue 与吐槽原帖） |
 | [03-developer-pain-points.md](./03-developer-pain-points.md) | 开发者最痛的 3 个卡点（Codex/Claude 拒单、明文落盘、无中途传递入口）、最流行的土办法，以及 1Password/Vault/静态 env 为什么输给聊天框 |
 | [04-architecture-tradeoffs.md](./04-architecture-tradeoffs.md) | 出口 MITM 代理 vs 受控子进程注入+多编码脱敏 vs MCP URL Mode Elicitation：原理、正反方争论，以及在浏览器登录/DB/SSH/多 Agent 交接/中途补授权 5 个真实场景下的表现 |
-| [05-positioning-security-and-naming.md](./05-positioning-security-and-naming.md) | 与高度重合项目（Seedguard、Hermes secret-vault、secretgate）的对比、安全圈最可能质疑的 3 个问题、候选名排雷与 `shushkey` 核验过程、仍值得补研的 2 个实现盲区 |
+| [05-positioning-security-and-naming.md](./05-positioning-security-and-naming.md) | 差异化定位（对照 Seedguard/Hermes/secretgate）、安全圈 3 大质疑正面回应、命名排雷与 `shushkey` 核验过程、2 个待补研盲区 |
 | [06-v1-design-principles.md](./06-v1-design-principles.md) | 吸收全部调研与多轮安全评审后收敛出的 V1 模块形态、前端拦截、能力令牌、消费交付、旧 CLI 兜底与历史明文治理底线 |
+| [07-browser-agent-login-secrets.md](./07-browser-agent-login-secrets.md) | 浏览器 / Playwright Agent 自动登录专项调研：DOM/截图/trace/HAR/storageState 回流路径、预登录态/受控填表/站点源绑定模式对比与真实失败案例 |
 
 ---
 
