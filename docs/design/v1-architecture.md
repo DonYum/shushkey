@@ -30,6 +30,7 @@ shushkey/
 ├── go.mod                       # github.com/DonYum/shushkey (Go 1.24+)
 ├── rules/
 │   ├── rules.json               # 单一真源检测规则表（Go 与 TS 共享）
+│   ├── embed.go                 # 仅依赖标准库 embed，导出 RulesJSON 供 detect/ 导入
 │   └── golden_test.json         # 跨语言一致性回归测试集（中英文、.env、成对、误报、ReDoS）
 ├── detect/                      # [0 三方依赖] Go 检测与语义改写引擎（go:embed rules.json）
 ├── vault/                       # [0 三方依赖] 生命周期状态机、AES-256-GCM+AAD Sealer、Store/Auditor 接口
@@ -191,6 +192,12 @@ Go `detect/` 与 TypeScript `js/detect/` 共享同一份 `rules/rules.json`，�
 3. **显式误报放行白名单**：
    - 代码类型与引用：`password: string`、`secret: number`、`process.env.SECRET`、`os.Getenv(...)`、`getpass.getpass()`、`${VAR}`、`changeme`、`********`；
    - 协议与媒体字段：UUID、Git SHA、纯 64 位 Hex 无上下文哈希、Data URI / Base64 图片（规避 `Seedguard #4`）、工具调用 ID 字段（规避 `Seedguard #1`）、算法名（`密钥：AES-256-GCM`、`令牌：JWT/RS256`）。
+
+**跨语言实现与线性性能约束（Go `detect/` 与 TS `js/detect/` 共守）**：
+- **单源嵌入方式**：因 Go `//go:embed` 禁止跨父目录引用，`rules/` 通过仅依赖标准库 `embed` 的 `rules/embed.go` 导出 `RulesJSON` 供 `detect/` 直接导入，前端在构建期静态内联同一份 `rules/rules.json`，严禁在多处复制规则副本。
+- **RE2 线性语法与防退化底线**：`rules/rules.json` 中所有正则必须同时兼容 Go RE2 与 JS `RegExp`（禁用反向引用、环视断言与嵌套量词）；避免大区间有界量词（如 `{20,200}` 在 RE2 下会展开数百 NFA 状态），改用无上界量词配合 `min_len`/`max_len` 长度校验；L1 规则通过 `literal_hint`/`literal_hints` 做快筛，PEM 扫描缓存下一个 `-----END ` 偏移，保证 100KB 异常/对抗输入仍保持 $O(n)$ 线性耗时（前端 `<50ms`）。
+- **NFKC 与原始标点双轨保留**：Go 端使用零三方依赖的 NFKC 兼容映射与 JS `String.prototype.normalize("NFKC")` 对齐；预处理在剥离零宽字符并建立双偏移映射的同时保留原始码点，使散文模式可准确以全角标点（如 `，`、`（`、`）`、`。`）截断凭据值，而不破坏 `.env` 赋值行内未加引号的 ASCII `,`、`;`、`#`。
+- **确定性重叠消歧与标签继承**：候选匹配按「区间更长优先 → 层级 `L1 > L2 > L3` → 起始偏移升序 → `rule_id` 字典序」确定性去重；当 `L1` 与 `L2/L3` 命中完全相同区间时，保留 `L1` 命中并继承后者的上下文语义标签（如 `OPENAI_API_KEY`）。
 
 ### 5.2 前端早于草稿拦截与 UX 规范（`js/detect` + 宿主编辑器集成）
 1. **同步就绪 + 捕获阶段拦截**：`js/detect` 零异步加载，同步绑定编辑器（含**工单标题框**与**评论/描述框**）的 `paste` 捕获事件，在明文写入草稿自动保存、云端同步、标题生成（如 `chattitle`）与上下文压缩之前即截断并弹出内联预览条；同时监听 `.env`/`.pem`/`.key` 文件粘贴与拖放（规避 `pasteshield #85`）。
