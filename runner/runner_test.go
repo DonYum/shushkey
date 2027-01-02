@@ -105,3 +105,17 @@ func TestCancelledChildCleanup(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+func TestStripEnv(t *testing.T) {
+	t.Setenv("HOST_TASK_ENV_FILE", "/tmp/secret-task-env.json")
+	t.Setenv("CUSTOM_KEEP", "keep-me")
+	var out bytes.Buffer
+	err := Run(t.Context(), Options{
+		Args:     []string{"/bin/sh", "-ec", `test -z "$HOST_TASK_ENV_FILE"; printf '%s:%s' "$CUSTOM_KEEP" "$INJECTED"`},
+		Env:      map[string][]byte{"INJECTED": []byte("ok-val")},
+		StripEnv: []string{"host_task_env_file", " "},
+		Stdout:   &out,
+	})
+	if err != nil || out.String() != "keep-me:[REDACTED]" {
+		t.Fatal(err, out.String())
+	}
+}

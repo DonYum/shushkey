@@ -28,7 +28,10 @@ const (
 	StatusConsumed Status = "consumed"
 	StatusRevoked  Status = "revoked"
 	StatusExpired  Status = "expired"
-	StatusPurged   Status = "purged"
+	// StatusPurged is retained for compatibility with historical records;
+	// Vault.Purge preserves terminal status (revoked/expired/consumed) and
+	// marks ciphertext erasure via Secret.PurgedAt.
+	StatusPurged Status = "purged"
 )
 const MaxTTL = 24 * time.Hour
 

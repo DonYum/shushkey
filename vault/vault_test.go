@@ -125,7 +125,20 @@ func TestLifecycle(t *testing.T) {
 	if err = v.Purge(ctx, "w", "s", "T3"); err != nil {
 		t.Fatal(err)
 	}
-	check("T3", vault.StatusPurged)
+	// Purge preserves terminal status (revoked) and records PurgedAt.
+	check("T3", vault.StatusRevoked)
+	if err := store.Update(ctx, "w", "s", func(tx vault.Tx) error {
+		s, ok, err := tx.Get("T3")
+		if err != nil || !ok || s.PurgedAt == nil {
+			t.Fatalf("expected PurgedAt on T3, got ok=%v purgedAt=%v err=%v", ok, s.PurgedAt, err)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err = v.Purge(ctx, "w", "s", "T3"); err != nil {
+		t.Fatal(err)
+	}
 	if err = v.Expire(ctx, "w", "s", "T4"); err != vault.ErrInvalid {
 		t.Fatal(err)
 	}
@@ -166,5 +179,73 @@ func TestOriginRequiredOnlyForRestrictedGrant(t *testing.T) {
 		if _, err = v.Resolve(t.Context(), agent, s.Handle, request); err != nil {
 			t.Fatal(err)
 		}
+	}
+}
+
+func TestPurgePreservesTerminalStatusAndExpiresDueActive(t *testing.T) {
+	ctx := t.Context()
+	key := make([]byte, 32)
+	store, err := local.Open(t.TempDir()+"/store", key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seal, err := vault.NewAESGCMSealer(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Unix(2000, 0).UTC()
+	v := vault.Vault{Store: store, Sealer: seal, Now: func() time.Time { return now }}
+	human := vault.Actor{Type: "human", ID: "user", WorkspaceID: "w", ScopeID: "s"}
+	agent := vault.Actor{Type: "agent", ID: "agent", WorkspaceID: "w", ScopeID: "s", RunID: "r"}
+	g := vault.Grant{ScopeID: "s", Kind: vault.KindAPIKey, TargetAgentID: "agent", ExpiresAt: now.Add(time.Hour), SingleUse: true}
+
+	// T1: consumed -> Purge preserves consumed and sets PurgedAt.
+	if _, err = v.Create(ctx, human, g, []byte("v1")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = v.Resolve(ctx, agent, "T1", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err = v.Purge(ctx, "w", "s", "T1"); err != nil {
+		t.Fatal(err)
+	}
+	// T2: active, not yet expired -> Purge rejected; once past ExpiresAt -> transitions to expired + PurgedAt.
+	if _, err = v.Create(ctx, human, g, []byte("v2")); err != nil {
+		t.Fatal(err)
+	}
+	if err = v.Purge(ctx, "w", "s", "T2"); err != vault.ErrInvalid {
+		t.Fatalf("active unexpired purge: got %v, want ErrInvalid", err)
+	}
+	now = g.ExpiresAt
+	if err = v.Purge(ctx, "w", "s", "T2"); err != nil {
+		t.Fatal(err)
+	}
+	// Idempotent second purge on T2 should not emit a duplicate purge event.
+	if err = v.Purge(ctx, "w", "s", "T2"); err != nil {
+		t.Fatal(err)
+	}
+	if err = store.Update(ctx, "w", "s", func(tx vault.Tx) error {
+		for handle, want := range map[string]vault.Status{"T1": vault.StatusConsumed, "T2": vault.StatusExpired} {
+			s, ok, err := tx.Get(handle)
+			if err != nil || !ok || s.Status != want || len(s.Ciphertext) != 0 || s.PurgedAt == nil {
+				t.Fatalf("%s: status=%v ct=%d purgedAt=%v err=%v", handle, s.Status, len(s.Ciphertext), s.PurgedAt, err)
+			}
+		}
+		events, err := tx.Events()
+		if err != nil {
+			return err
+		}
+		var t2Actions []string
+		for _, e := range events {
+			if e.Handle == "T2" {
+				t2Actions = append(t2Actions, e.Action)
+			}
+		}
+		if len(t2Actions) != 4 || t2Actions[2] != "expire" || t2Actions[3] != "purge" {
+			t.Fatalf("unexpected T2 actions: %v", t2Actions)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
 	}
 }

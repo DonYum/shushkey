@@ -214,13 +214,29 @@ func (v *Vault) transition(ctx context.Context, a Actor, handle string, to Statu
 			action = "expire"
 		case StatusPurged:
 			if s.Status == StatusActive {
-				return ErrInvalid
+				if now.Before(s.ExpiresAt) {
+					return ErrInvalid
+				}
+				s.erase(StatusExpired)
+				s.PurgedAt = &now
+				if err = tx.Put(s); err != nil {
+					return err
+				}
+				if err = s.log(tx, a, "expire", now, nil); err != nil {
+					return err
+				}
+				return s.log(tx, a, "purge", now, nil)
 			}
-			if s.Status == StatusPurged {
+			if s.PurgedAt != nil && len(s.Ciphertext) == 0 {
 				return nil
 			}
+			clear(s.Ciphertext)
+			s.Ciphertext = nil
 			s.PurgedAt = &now
-			action = "purge"
+			if err = tx.Put(s); err != nil {
+				return err
+			}
+			return s.log(tx, a, "purge", now, nil)
 		}
 		s.erase(to)
 		if err = tx.Put(s); err != nil {

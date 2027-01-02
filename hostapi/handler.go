@@ -49,14 +49,34 @@ const MaxValue = 1 << 20
 // HumanAuth must verify the session and membership in the requested scope.
 // Requests for revoke and audit pass scope_id in the query string.
 type HumanAuth func(r *http.Request, scope string) (vault.Actor, error)
+
+// HandlerOptions configures optional host handler behavior.
+type HandlerOptions struct {
+	// PreviousSigningKeys are accepted when verifying capability tokens during
+	// signing key rotation. Tokens signed by a previous key remain valid until
+	// their own ExpiresAt.
+	PreviousSigningKeys [][]byte
+}
+
 type server struct {
 	v    *vault.Vault
-	key  []byte
+	keys [][]byte
 	auth HumanAuth
 }
 
 func NewHandler(v *vault.Vault, key []byte, auth HumanAuth) http.Handler {
-	s := server{v, append([]byte(nil), key...), auth}
+	return NewHandlerWithOptions(v, key, auth, HandlerOptions{})
+}
+
+func NewHandlerWithOptions(v *vault.Vault, key []byte, auth HumanAuth, opts HandlerOptions) http.Handler {
+	keys := make([][]byte, 0, 1+len(opts.PreviousSigningKeys))
+	keys = append(keys, append([]byte(nil), key...))
+	for _, prev := range opts.PreviousSigningKeys {
+		if len(prev) > 0 {
+			keys = append(keys, append([]byte(nil), prev...))
+		}
+	}
+	s := server{v, keys, auth}
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /v1/secrets", s.create)
 	mux.HandleFunc("POST /v1/secrets/{handle}/resolve", s.resolve)
@@ -139,7 +159,7 @@ func (s server) resolve(w http.ResponseWriter, r *http.Request) {
 		fail(w, vault.ErrInvalid)
 		return
 	}
-	c, err := token.Verify(s.key, raw, time.Now())
+	c, err := token.VerifyAny(s.keys, raw, time.Now())
 	if err != nil {
 		fail(w, vault.ErrForbidden)
 		return

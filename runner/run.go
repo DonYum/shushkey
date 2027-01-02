@@ -54,6 +54,7 @@ func LookPath(name string) (string, error) {
 type Options struct {
 	Args               []string
 	Env, Files         map[string][]byte
+	StripEnv           []string
 	Format, DotenvFlag string
 	Stdin              io.Reader
 	Stdout, Stderr     io.Writer
@@ -64,11 +65,21 @@ type locked struct {
 }
 
 func (l locked) Write(p []byte) (int, error) { l.mu.Lock(); defer l.mu.Unlock(); return l.dst.Write(p) }
-func environment(extra map[string]string) []string {
+func environment(extra map[string]string, strip []string) []string {
+	blocked := make(map[string]struct{}, len(strip))
+	for _, name := range strip {
+		if key := strings.ToUpper(strings.TrimSpace(name)); key != "" {
+			blocked[key] = struct{}{}
+		}
+	}
 	env := []string{}
 	for _, pair := range os.Environ() {
 		key, _, _ := strings.Cut(pair, "=")
-		if strings.HasPrefix(strings.ToUpper(key), "SHUSHKEY_") {
+		upper := strings.ToUpper(key)
+		if strings.HasPrefix(upper, "SHUSHKEY_") {
+			continue
+		}
+		if _, drop := blocked[upper]; drop {
 			continue
 		}
 		if _, exists := extra[key]; !exists {
@@ -138,7 +149,7 @@ func Run(ctx context.Context, o Options) (err error) {
 		extra[k] = f.Path
 	}
 	cmd := exec.CommandContext(ctx, path, args...)
-	cmd.Env = environment(extra)
+	cmd.Env = environment(extra, o.StripEnv)
 	cmd.Stdin = o.Stdin
 	cmd.WaitDelay = 2 * time.Second
 	configure(cmd)

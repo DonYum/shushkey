@@ -4,14 +4,16 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
-	"github.com/DonYum/shushkey/store/local"
-	"github.com/DonYum/shushkey/token"
-	"github.com/DonYum/shushkey/vault"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/DonYum/shushkey/store/local"
+	"github.com/DonYum/shushkey/token"
+	"github.com/DonYum/shushkey/vault"
 )
 
 func TestHostFlow(t *testing.T) {
@@ -101,5 +103,87 @@ func TestHostFlow(t *testing.T) {
 	}
 	if len(log) != 12 || log[9].DenyReason != vault.ErrOrigin.Error() || log[len(log)-1].DenyReason != "secret_revoked" {
 		t.Fatal(string(data))
+	}
+}
+
+func TestSigningKeyRotation(t *testing.T) {
+	ctx := t.Context()
+	key := bytes.Repeat([]byte{1}, 32)
+	store, err := local.Open(t.TempDir()+"/db", key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seal, _ := vault.NewAESGCMSealer(key)
+	v := &vault.Vault{Store: store, Sealer: seal}
+	auth := func(r *http.Request, s string) (vault.Actor, error) {
+		return vault.Actor{Type: "human", ID: "u", WorkspaceID: "w", ScopeID: s}, nil
+	}
+	oldSigning := bytes.Repeat([]byte{2}, 32)
+	newSigning := bytes.Repeat([]byte{3}, 32)
+	unknownSigning := bytes.Repeat([]byte{4}, 32)
+	srv := httptest.NewServer(NewHandlerWithOptions(v, newSigning, auth, HandlerOptions{
+		PreviousSigningKeys: [][]byte{oldSigning},
+	}))
+	defer srv.Close()
+	now := time.Now().Unix()
+	sign := func(k []byte) string {
+		tok, err := token.Sign(k, token.Claims{WorkspaceID: "w", ScopeID: "s", AgentID: "a", RunID: "r", IssuedAt: now, ExpiresAt: now + 600})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return tok
+	}
+	c := Client{BaseURL: srv.URL, ScopeID: "s", HumanToken: "u", Capability: sign(newSigning)}
+	if _, err := c.Create(ctx, CreateRequest{Grant: vault.Grant{Kind: vault.KindAPIKey, TargetAgentID: "a"}, Value: []byte("rot-val")}); err != nil {
+		t.Fatal(err)
+	}
+	for name, tok := range map[string]string{"new": sign(newSigning), "previous": sign(oldSigning)} {
+		t.Run(name, func(t *testing.T) {
+			rc := c
+			rc.Capability = tok
+			got, err := rc.Resolve(ctx, "T1", "")
+			if err != nil || string(got.Value) != "rot-val" {
+				t.Fatalf("%s: got=%q err=%v", name, string(got.Value), err)
+			}
+		})
+	}
+	bad := c
+	bad.Capability = sign(unknownSigning)
+	var e *Error
+	if _, err := bad.Resolve(ctx, "T1", ""); !errors.As(err, &e) || e.Status != 403 {
+		t.Fatalf("unknown key: got %v, want 403", err)
+	}
+}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestClientAllowInsecureHTTP(t *testing.T) {
+	ctx := t.Context()
+	stub := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		body := `{"value":"c2VjcmV0","kind":"api_key"}`
+		return &http.Response{
+			StatusCode: 200,
+			Header:     http.Header{"Content-Type": []string{"application/json"}},
+			Body:       io.NopCloser(strings.NewReader(body)),
+		}, nil
+	})}
+	base := Client{BaseURL: "http://192.0.2.10:3180", ScopeID: "s", Capability: "skt1.a.b", HTTP: stub}
+	if _, err := base.Resolve(ctx, "T1", ""); err == nil {
+		t.Fatal("non-loopback HTTP should be rejected by default")
+	}
+	allowed := base
+	allowed.AllowInsecureHTTP = true
+	got, err := allowed.Resolve(ctx, "T1", "")
+	if err != nil || string(got.Value) != "secret" {
+		t.Fatalf("AllowInsecureHTTP=true: got=%q err=%v", string(got.Value), err)
+	}
+	for _, badURL := range []string{"ftp://192.0.2.10:3180", "http://user@192.0.2.10:3180", "http://192.0.2.10:3180?x=1", "http://192.0.2.10:3180#frag"} {
+		bad := allowed
+		bad.BaseURL = badURL
+		if _, err := bad.Resolve(ctx, "T1", ""); err == nil {
+			t.Fatalf("expected error for %q", badURL)
+		}
 	}
 }

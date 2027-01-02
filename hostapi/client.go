@@ -21,12 +21,17 @@ type Client struct {
 	Capability string
 	HumanToken string
 	HTTP       *http.Client
+	// AllowInsecureHTTP permits non-loopback http:// BaseURLs when the host
+	// already guarantees transport confidentiality (for example, an encrypted
+	// private VPN tunnel). Defaults to false.
+	AllowInsecureHTTP bool
 }
 
 func (c Client) call(ctx context.Context, method, path, bearer string, in, out any) error {
 	u, err := url.Parse(c.BaseURL)
+	httpAllowed := u != nil && u.Scheme == "http" && (c.AllowInsecureHTTP || net.ParseIP(u.Hostname()).IsLoopback() || u.Hostname() == "localhost")
 	if err != nil || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" ||
-		(u.Scheme != "https" && !(u.Scheme == "http" && (net.ParseIP(u.Hostname()).IsLoopback() || u.Hostname() == "localhost"))) {
+		(u.Scheme != "https" && !httpAllowed) {
 		return errors.New("host requires HTTPS or loopback HTTP")
 	}
 	var buf bytes.Buffer

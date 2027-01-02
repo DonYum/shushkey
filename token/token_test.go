@@ -46,3 +46,41 @@ func TestSignedClaims(t *testing.T) {
 		}
 	}
 }
+
+func TestVerifyAnyKeyRotation(t *testing.T) {
+	oldKey := make([]byte, 32)
+	newKey := make([]byte, 32)
+	otherKey := make([]byte, 32)
+	oldKey[0] = 1
+	newKey[0] = 2
+	otherKey[0] = 3
+	c := Claims{WorkspaceID: "w", ScopeID: "s", AgentID: "a", RunID: "r", IssuedAt: 100, ExpiresAt: 200}
+	oldTok, err := Sign(oldKey, c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	newTok, err := Sign(newKey, c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	otherTok, err := Sign(otherKey, c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keys := [][]byte{newKey, oldKey}
+	if _, err := VerifyAny(keys, newTok, time.Unix(150, 0)); err != nil {
+		t.Fatalf("new key failed: %v", err)
+	}
+	if _, err := VerifyAny(keys, oldTok, time.Unix(150, 0)); err != nil {
+		t.Fatalf("previous key failed: %v", err)
+	}
+	if _, err := VerifyAny(keys, oldTok, time.Unix(200, 0)); err == nil {
+		t.Fatal("expired previous-key token accepted")
+	}
+	if _, err := VerifyAny(keys, otherTok, time.Unix(150, 0)); err == nil {
+		t.Fatal("unknown key token accepted")
+	}
+	if _, err := VerifyAny([][]byte{make([]byte, 16)}, oldTok, time.Unix(150, 0)); err == nil {
+		t.Fatal("short key accepted")
+	}
+}

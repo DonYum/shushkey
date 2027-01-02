@@ -64,7 +64,13 @@ func Sign(key []byte, c Claims) (string, error) {
 	return body + "." + enc.EncodeToString(mac(key, body)), nil
 }
 func Verify(key []byte, raw string, now time.Time) (Claims, error) {
-	if len(key) < 32 || len(raw) > 8240 || strings.ContainsAny(raw, "\r\n") {
+	return VerifyAny([][]byte{key}, raw, now)
+}
+
+// VerifyAny verifies raw against keys in order so hosts can rotate signing keys
+// without invalidating in-flight tokens before their exp.
+func VerifyAny(keys [][]byte, raw string, now time.Time) (Claims, error) {
+	if len(keys) == 0 || len(raw) > 8240 || strings.ContainsAny(raw, "\r\n") {
 		return Claims{}, ErrInvalid
 	}
 	parts := strings.Split(raw, ".")
@@ -72,7 +78,21 @@ func Verify(key []byte, raw string, now time.Time) (Claims, error) {
 		return Claims{}, ErrInvalid
 	}
 	sig, err := enc.DecodeString(parts[2])
-	if err != nil || !hmac.Equal(sig, mac(key, "skt1."+parts[1])) {
+	if err != nil {
+		return Claims{}, ErrInvalid
+	}
+	body := "skt1." + parts[1]
+	matched := false
+	for _, key := range keys {
+		if len(key) < 32 {
+			continue
+		}
+		if hmac.Equal(sig, mac(key, body)) {
+			matched = true
+			break
+		}
+	}
+	if !matched {
 		return Claims{}, ErrInvalid
 	}
 	data, err := enc.DecodeString(parts[1])
