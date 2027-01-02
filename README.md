@@ -130,6 +130,8 @@ Unix 上的 [端到端测试](integration/e2e_test.go) 使用本地 HTTP 服务�
 
 ## 文档导航
 
+- [本地性能测试与复现方法（英文）](docs/performance.md)
+
 ### 设计与决策文档（[`docs/design/`](./docs/design/)）
 - [ADR-001｜技术选型与架构决策记录（Go vs Rust 量化评估、性能分析、MIT 协议）](./docs/design/adr-001-tech-stack.md)
 - [V1 详细技术设计稿（数据模型、能力令牌、开放 4 接口协议、检测/前端规范、11 编码脱敏与测试矩阵）](./docs/design/v1-architecture.md)

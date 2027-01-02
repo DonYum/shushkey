@@ -6,6 +6,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/DonYum/shushkey/internal/testutil"
 )
 
 func TestRewriteBasicAndSemanticLabel(t *testing.T) {
@@ -112,62 +114,25 @@ func TestConcurrentScanSafety(t *testing.T) {
 }
 
 func TestLarge100KBNoReDoS(t *testing.T) {
-	cases := []struct {
-		name  string
-		input string
-		want  int
-	}{
-		{
-			name:  "100KB_benign_logs_with_one_secret",
-			input: strings.Repeat("2027-01-01 INFO service=worker status=ok request_id=abc12345 latency_ms=12\n", 1400) + "测试站密码：Xy9#kL2m\n",
-			want:  1,
-		},
-		{
-			name:  "100KB_adversarial_sk_prefix_no_digits",
-			input: strings.Repeat("sk-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa ", 2300),
-			want:  0,
-		},
-		{
-			name:  "100KB_adversarial_postgres_without_at",
-			input: strings.Repeat("postgres://user:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa ", 2100),
-			want:  0,
-		},
-		{
-			name:  "100KB_adversarial_unclosed_pem",
-			input: strings.Repeat("-----BEGIN RSA PRIVATE KEY-----\n"+strings.Repeat("A", 64)+"\n", 1100),
-			want:  0,
-		},
-		{
-			name:  "100KB_data_uri_base64_image",
-			input: "data:image/png;base64," + strings.Repeat("iVBORw0KGgoAAAANSUhEUgAA", 4300),
-			want:  0,
-		},
-		{
-			name:  "100KB_repeated_keywords_and_punctuation",
-			input: strings.Repeat("password: string, secret: number, token: changeme, 密钥：AES-256-GCM\n", 1500),
-			want:  0,
-		},
-	}
-
 	// Warm up singleton engine outside timing.
 	_ = DefaultEngine()
 
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			if len(tc.input) < 95*1024 {
-				t.Fatalf("test payload too small: %d bytes", len(tc.input))
+	for _, tc := range testutil.LargePastes() {
+		t.Run(tc.Name, func(t *testing.T) {
+			if len(tc.Input) < 95*1024 {
+				t.Fatalf("test payload too small: %d bytes", len(tc.Input))
 			}
 			start := time.Now()
-			matches := Scan(tc.input)
+			matches := Scan(tc.Input)
 			elapsed := time.Since(start)
-			if len(matches) != tc.want {
-				t.Fatalf("expected %d matches, got %d", tc.want, len(matches))
+			if len(matches) != tc.Want {
+				t.Fatalf("expected %d matches, got %d", tc.Want, len(matches))
 			}
 			// Under -race, Go adds ~3-5x overhead; 250ms ceiling still proves linear time with huge margin.
 			if elapsed > 250*time.Millisecond {
-				t.Fatalf("potential ReDoS or non-linear slowdown: %s took %v for %d bytes", tc.name, elapsed, len(tc.input))
+				t.Fatalf("potential ReDoS or non-linear slowdown: %s took %v for %d bytes", tc.Name, elapsed, len(tc.Input))
 			}
-			t.Logf("%s (%d bytes): %d matches in %v", tc.name, len(tc.input), len(matches), elapsed)
+			t.Logf("%s (%d bytes): %d matches in %v", tc.Name, len(tc.Input), len(matches), elapsed)
 		})
 	}
 }

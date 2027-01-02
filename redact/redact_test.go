@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"html"
 	"io"
 	"math/rand/v2"
@@ -65,18 +66,21 @@ func BenchmarkStream10MB(b *testing.B) {
 		copy(data[i:], "test-secret-1234")
 	}
 	m := New([]byte("test-secret-1234"), []byte("demo-value"), []byte("sample-key"))
-	b.SetBytes(int64(len(data)))
-	b.ReportAllocs()
-	b.ResetTimer()
-	for range b.N {
-		w := m.Writer(io.Discard)
-		for i := 0; i < len(data); i += 32 << 10 {
-			if _, err := w.Write(data[i : i+(32<<10)]); err != nil {
-				b.Fatal(err)
+	for _, size := range []int{1024, 4096, 32768, 65536} {
+		b.Run(fmt.Sprintf("chunk=%dKiB", size/1024), func(b *testing.B) {
+			b.SetBytes(int64(len(data)))
+			b.ReportAllocs()
+			for b.Loop() {
+				w := m.Writer(io.Discard)
+				for i := 0; i < len(data); i += size {
+					if _, err := w.Write(data[i:min(i+size, len(data))]); err != nil {
+						b.Fatal(err)
+					}
+				}
+				if err := w.Close(); err != nil {
+					b.Fatal(err)
+				}
 			}
-		}
-		if err := w.Close(); err != nil {
-			b.Fatal(err)
-		}
+		})
 	}
 }
