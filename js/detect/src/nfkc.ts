@@ -1,23 +1,24 @@
 export interface Preprocessed {
   _raw: string;
   _norm: string;
-  _len: number;
-  _nc: Int32Array;
-  _oc: Int32Array;
-  _bs: Int32Array;
-  _be: Int32Array;
-  _us: Int32Array;
-  _ue: Int32Array;
-  _u2c: Int32Array;
-  _c2u: Int32Array;
+  _oc: number[];
+  _us: number[];
+  _ue: number[];
 }
 
-export const utf8ByteLen = (cp: number): number =>
-  cp <= 0x7f ? 1 : cp <= 0x7ff ? 2 : cp <= 0xffff ? 3 : 4;
+export const low = (s: string): string => s.toLowerCase();
 
-export function utf8ByteOffsetAtUTF16(str: string, target: number): number {
-  let bytes = 0;
-  for (let u = 0; u < target && u < str.length; ) {
+export const utf8ByteLen = (cp: number): number => (cp <= 0x7f ? 1 : cp <= 0x7ff ? 2 : cp <= 0xffff ? 3 : 4);
+
+export const isValidUTF16Range = (str: string, s: unknown, e: unknown): s is number => {
+  const ok = (i: unknown): i is number =>
+    Number.isInteger(i) &&
+    !((str.charCodeAt((i as number) - 1) & 0xfc00) === 0xd800 && (str.charCodeAt(i as number) & 0xfc00) === 0xdc00);
+  return ok(s) && ok(e) && s >= 0 && e <= str.length && s < e;
+};
+
+export function utf8ByteOffsetAtUTF16(str: string, target: number, u = 0, bytes = 0): number {
+  for (; u < target && u < str.length; ) {
     const cp = str.codePointAt(u)!;
     bytes += utf8ByteLen(cp);
     u += cp > 0xffff ? 2 : 1;
@@ -26,135 +27,48 @@ export function utf8ByteOffsetAtUTF16(str: string, target: number): number {
 }
 
 export function preprocess(raw: string, maxBytes: number, zwSet: Set<number>): Preprocessed {
-  const rawLen = raw.length;
-  let cap = rawLen + 16;
-  let nc = new Int32Array(cap);
-  let oc = new Int32Array(cap);
-  let bs = new Int32Array(cap);
-  let be = new Int32Array(cap);
-  let us = new Int32Array(cap);
-  let ue = new Int32Array(cap);
-  let c2u = new Int32Array(cap + 1);
-
-  const grow = () => {
-    cap = cap * 2 + 16;
-    const resize = (a: Int32Array, extra = 0) => {
-      const b = new Int32Array(cap + extra);
-      b.set(a);
-      return b;
-    };
-    nc = resize(nc);
-    oc = resize(oc);
-    bs = resize(bs);
-    be = resize(be);
-    us = resize(us);
-    ue = resize(ue);
-    c2u = resize(c2u, 1);
-  };
-
-  const parts: string[] = [];
-  let len = 0;
-  let normU16 = 0;
+  const _oc: number[] = [];
+  const _us: number[] = [];
+  const _ue: number[] = [];
+  let _norm = "";
   let bytePos = 0;
   let uPos = 0;
   let runStart = 0;
 
-  while (uPos < rawLen) {
-    const code = raw.charCodeAt(uPos);
-    if (code < 0x80) {
-      if (maxBytes > 0 && bytePos + 1 > maxBytes) break;
-      if (len >= cap) grow();
-      c2u[len] = normU16++;
-      nc[len] = code;
-      oc[len] = code;
-      bs[len] = bytePos;
-      be[len] = ++bytePos;
-      us[len] = uPos;
-      ue[len] = ++uPos;
-      len++;
-      continue;
-    }
-
-    if (uPos > runStart) parts.push(raw.slice(runStart, uPos));
-
+  while (uPos < raw.length) {
     const cp = raw.codePointAt(uPos)!;
-    const uUnits = cp > 0xffff ? 2 : 1;
-    const bLen = utf8ByteLen(cp);
-    if (maxBytes > 0 && bytePos + bLen > maxBytes) {
-      runStart = uPos;
-      break;
-    }
-
-    const bS = bytePos;
-    const bE = (bytePos += bLen);
+    if (maxBytes > 0 && (bytePos += utf8ByteLen(cp)) > maxBytes) break;
     const uS = uPos;
-    const uE = (uPos += uUnits);
-    runStart = uPos;
-
-    if (zwSet.has(cp)) continue;
-
-    const mapped = String.fromCodePoint(cp).normalize("NFKC");
-    parts.push(mapped);
-    for (let m = 0; m < mapped.length; ) {
-      const mcp = mapped.codePointAt(m)!;
-      const mu = mcp > 0xffff ? 2 : 1;
-      if (len >= cap) grow();
-      c2u[len] = normU16;
-      normU16 += mu;
-      nc[len] = mcp;
-      oc[len] = cp;
-      bs[len] = bS;
-      be[len] = bE;
-      us[len] = uS;
-      ue[len] = uE;
-      len++;
-      m += mu;
+    uPos += cp > 0xffff ? 2 : 1;
+    let cnt = 1;
+    if (cp >= 0x80) {
+      if (uS > runStart) _norm += raw.slice(runStart, uS);
+      runStart = uPos;
+      if (zwSet.has(cp)) continue;
+      const mapped = String.fromCodePoint(cp).normalize("NFKC");
+      _norm += mapped;
+      cnt = mapped.length;
+    }
+    for (; cnt--; ) {
+      _oc.push(cp);
+      _us.push(uS);
+      _ue.push(uPos);
     }
   }
 
-  if (uPos > runStart) parts.push(raw.slice(runStart, uPos));
-  const norm = parts.length === 1 ? parts[0] : parts.join("");
-  c2u[len] = norm.length;
-
-  const u2c = new Int32Array(norm.length + 1);
-  let cIdx = 0;
-  for (let i = 0; i < norm.length; ) {
-    const u = norm.charCodeAt(i);
-    const step = u >= 0xd800 && u <= 0xdbff && i + 1 < norm.length ? 2 : 1;
-    u2c[i] = cIdx;
-    if (step === 2) u2c[i + 1] = cIdx;
-    i += step;
-    cIdx++;
-  }
-  u2c[norm.length] = cIdx;
-
-  return { _raw: raw, _norm: norm, _len: len, _nc: nc, _oc: oc, _bs: bs, _be: be, _us: us, _ue: ue, _u2c: u2c, _c2u: c2u };
+  if (uPos > runStart) _norm += raw.slice(runStart, uPos);
+  return { _raw: raw, _norm, _oc, _us, _ue };
 }
 
-export const sliceNormChars = (p: Preprocessed, s: number, e: number): string =>
-  p._norm.slice(p._c2u[s], p._c2u[e]);
+const CJK = /[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af\uf900-\ufaff]/;
 
-export const isCJKChar = (cp: number): boolean =>
-  cp >= 0x3040 &&
-  ((cp >= 0x4e00 && cp <= 0x9fff) ||
-    (cp >= 0x3400 && cp <= 0x4dbf) ||
-    (cp >= 0xf900 && cp <= 0xfaff) ||
-    cp <= 0x30ff ||
-    (cp >= 0xac00 && cp <= 0xd7af));
+export const isCJKChar = (c: number): boolean => c > 0x303f && CJK.test(String.fromCharCode(c));
 
-const CJK_PUNCT_SET = new Set(Array.from("，。、；（）【】《》「」『』“”‘’！？：　", (c) => c.charCodeAt(0)));
+export const isCJKProsePunctuation = (c: number): boolean =>
+  (c > 0x2fff && c < 0x3040) || "‘’“”，；（）！？：".includes(String.fromCharCode(c));
 
-export const isCJKProsePunctuation = (origCp: number): boolean =>
-  origCp >= 0x2018 && ((origCp >= 0x3000 && origCp <= 0x303f) || CJK_PUNCT_SET.has(origCp));
+export const charClass = (c: number): number => (c > 96 && c < 123 ? 0 : c > 64 && c < 91 ? 1 : c > 47 && c < 58 ? 2 : 3);
 
-export const isIdentChar = (cp: number): boolean =>
-  (cp >= 97 && cp <= 122) || (cp >= 65 && cp <= 90) || (cp >= 48 && cp <= 57) || cp === 95;
+export const isIdentChar = (c: number): boolean => charClass(c) < 3 || c === 95;
 
-export const isTokenBoundaryChar = (cp: number): boolean => !isIdentChar(cp) && cp !== 45;
-
-export const containsCJK = (s: string): boolean => {
-  for (let i = 0; i < s.length; i++) {
-    if (isCJKChar(s.charCodeAt(i))) return true;
-  }
-  return false;
-};
+export const containsCJK = (s: string): boolean => CJK.test(s);

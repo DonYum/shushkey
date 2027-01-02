@@ -236,6 +236,15 @@ func Rewrite(input string, opts ...RewriteOptions) RewriteResult {
 	return DefaultEngine().Rewrite(input, opt)
 }
 
+// RewriteMatches replaces only the provided non-overlapping matches in input with placeholders.
+func RewriteMatches(input string, matches []Match, opts ...RewriteOptions) RewriteResult {
+	var opt RewriteOptions
+	if len(opts) > 0 {
+		opt = opts[0]
+	}
+	return DefaultEngine().RewriteMatches(input, matches, opt)
+}
+
 // RewriteRange converts a manual UTF-8 byte range [byteStart, byteEnd) into a placeholder.
 func RewriteRange(input string, byteStart, byteEnd int, opts ManualRangeOptions) (RewriteResult, error) {
 	return DefaultEngine().RewriteRange(input, byteStart, byteEnd, opts)
@@ -271,12 +280,32 @@ func (e *Engine) Scan(input string) []Match {
 
 // Rewrite replaces every detected secret in input with its formatted placeholder.
 func (e *Engine) Rewrite(input string, opts RewriteOptions) RewriteResult {
-	matches := e.Scan(input)
+	return e.RewriteMatches(input, e.Scan(input), opts)
+}
+
+// RewriteMatches replaces only the specified matches in input with formatted placeholders.
+func (e *Engine) RewriteMatches(input string, matches []Match, opts RewriteOptions) RewriteResult {
 	if len(matches) == 0 {
 		return RewriteResult{
 			Original:  input,
 			Rewritten: input,
 		}
+	}
+
+	ordered := matches
+	needsSort := false
+	for i := 1; i < len(matches); i++ {
+		if matches[i].Start < matches[i-1].Start {
+			needsSort = true
+			break
+		}
+	}
+	if needsSort {
+		ordered = make([]Match, len(matches))
+		copy(ordered, matches)
+		sort.SliceStable(ordered, func(i, j int) bool {
+			return ordered[i].Start < ordered[j].Start
+		})
 	}
 
 	startIdx := opts.StartIndex
@@ -290,19 +319,25 @@ func (e *Engine) Rewrite(input string, opts RewriteOptions) RewriteResult {
 
 	var b strings.Builder
 	b.Grow(len(input))
-	replacements := make([]Replacement, 0, len(matches))
+	replacements := make([]Replacement, 0, len(ordered))
+	keptMatches := make([]Match, 0, len(ordered))
 	cursor := 0
-	for i, m := range matches {
+	for _, m := range ordered {
+		if m.Start < cursor || m.Start >= m.End || m.End > len(input) {
+			continue
+		}
+		idx := len(keptMatches)
 		handle := ""
-		if i < len(opts.Handles) && opts.Handles[i] != "" {
-			handle = opts.Handles[i]
+		if idx < len(opts.Handles) && opts.Handles[idx] != "" {
+			handle = opts.Handles[idx]
 		} else {
-			handle = fmt.Sprintf("T%d", startIdx+i)
+			handle = fmt.Sprintf("T%d", startIdx+idx)
 		}
 		ph := placeholderFn(handle, m)
 		b.WriteString(input[cursor:m.Start])
 		b.WriteString(ph)
 		cursor = m.End
+		keptMatches = append(keptMatches, m)
 		replacements = append(replacements, Replacement{
 			Handle:      handle,
 			Placeholder: ph,
@@ -314,7 +349,7 @@ func (e *Engine) Rewrite(input string, opts RewriteOptions) RewriteResult {
 	return RewriteResult{
 		Original:     input,
 		Rewritten:    b.String(),
-		Matches:      matches,
+		Matches:      keptMatches,
 		Replacements: replacements,
 	}
 }
@@ -666,14 +701,15 @@ func (e *Engine) scanL2L3(prep *preprocessed, excluded []charSpan, out *[]candid
 			continue
 		}
 
-		// 4B: Paired credentials (账号密码：user / pw, login: user:pw).
-		consumed := e.scanPairedLine(prep, ln, excluded, out)
-
-		// 4C: Inline & next-line Chinese/English context keywords.
 		var nextLine *lineInfo
 		if i+1 < len(lines) {
 			nextLine = &lines[i+1]
 		}
+
+		// 4B: Paired credentials (inline & next-line: 账号密码：user / pw, login:\nuser:pw).
+		consumed := e.scanPairedLine(prep, ln, nextLine, excluded, out)
+
+		// 4C: Inline & next-line Chinese/English context keywords.
 		e.scanContextLine(prep, ln, nextLine, consumed, excluded, out)
 	}
 }
@@ -822,7 +858,132 @@ func (e *Engine) isSensitiveEnvKey(key string) bool {
 	return false
 }
 
-func (e *Engine) scanPairedLine(prep *preprocessed, ln lineInfo, excluded []charSpan, out *[]candidate) []charSpan {
+func scanQuotedEnd(prep *preprocessed, start, end int, q rune) int {
+	for j := start; j < end; j++ {
+		if prep.normRunes[j] == '\\' && j+1 < end {
+			j++
+			continue
+		}
+		if prep.normRunes[j] == q {
+			return j
+		}
+	}
+	return -1
+}
+
+func isQuoteRune(r rune) bool {
+	return r == '"' || r == '\'' || r == '`'
+}
+
+func isPairDelimRune(r rune) bool {
+	return r == '/' || r == ':' || r == ',' || r == ';'
+}
+
+func (e *Engine) parsePairedSpan(prep *preprocessed, start, end int, isNextLine bool) (vStart, vEnd, nextPos int, ok bool) {
+	p := start
+	if isNextLine {
+		p = skipSpaces(prep, p, end)
+		end = trimRightSpace(prep, p, end)
+		if end <= p {
+			return 0, 0, 0, false
+		}
+		first := prep.normRunes[p]
+		if first == '#' || first == '>' || first == '-' || first == '*' {
+			return 0, 0, 0, false
+		}
+		// Only unwrap outer quotes when the opening quote's matching closing quote is the final char
+		// (whole-line wrap like "`admin / 123456`"), NOT separately quoted tokens like `"admin" / "123456"`.
+		if isQuoteRune(first) && scanQuotedEnd(prep, p+1, end, first) == end-1 {
+			p++
+			end--
+		}
+		if end <= p {
+			return 0, 0, 0, false
+		}
+		if looksLikeKeyValueLine(prep.sliceNormChars(p, end)) {
+			return 0, 0, 0, false
+		}
+	}
+
+	// Scan username token: distinguish separately quoted username ("admin" / "123456")
+	// from inline whole-pair wrappers ("admin / s3cr3t!99"，请尽快登录).
+	uStart := p
+	var uEnd int
+	if p < end && isQuoteRune(prep.normRunes[p]) {
+		if cj := scanQuotedEnd(prep, p+1, end, prep.normRunes[p]); cj > p {
+			after := skipSpaces(prep, cj+1, end)
+			hasSep := after < end && isPairDelimRune(prep.normRunes[after])
+			rhs := skipSpaces(prep, after+1, end)
+			rhsQuoted := false
+			if hasSep && rhs < end && isQuoteRune(prep.normRunes[rhs]) {
+				if rj := scanQuotedEnd(prep, rhs+1, end, prep.normRunes[rhs]); rj > rhs && !containsCJK(prep.sliceNormChars(rhs+1, rj)) {
+					rhsQuoted = true
+				}
+			}
+			innerHasSep := strings.ContainsAny(prep.sliceNormChars(p+1, cj), "/:,;")
+			if hasSep && (rhsQuoted || !innerHasSep || prep.normRunes[after] == '/') {
+				uStart = p + 1
+				uEnd = cj
+				p = cj + 1
+			} else {
+				p++
+				end = cj
+			}
+		} else if !isNextLine && prep.normRunes[p] == '`' {
+			p++
+		}
+	}
+	if uEnd == 0 {
+		uStart = p
+		for p < end {
+			r := prep.normRunes[p]
+			if r == ' ' || r == '\t' || isPairDelimRune(r) || isCJKProsePunctuation(prep.origRunes[p]) {
+				break
+			}
+			p++
+		}
+		uEnd = p
+	}
+	if uEnd <= uStart {
+		return 0, 0, 0, false
+	}
+	// Skip URL schemes like http:// or https://
+	username := strings.ToLower(prep.sliceNormChars(uStart, uEnd))
+	if (username == "http" || username == "https" || username == "ftp") && p+2 < end && prep.sliceNormChars(p, p+3) == "://" {
+		return 0, 0, 0, false
+	}
+
+	// Scan pair delimiter: " / ", "/", ":", ", ", "，"
+	p = skipSpaces(prep, p, end)
+	if p >= end {
+		return 0, 0, 0, false
+	}
+	delim := prep.normRunes[p]
+	if !isPairDelimRune(delim) {
+		return 0, 0, 0, false
+	}
+
+	// On next-line values, if delim is ':' and the left-hand token is itself a context keyword
+	// (e.g. "password: xxx" or "密码：xxx"), defer to the next line's own context scanner.
+	if isNextLine && delim == ':' {
+		if _, kwEnd, matched := matchKeywordAt(prep, uStart, uEnd, &e.contextIndex); matched && kwEnd == uEnd {
+			return 0, 0, 0, false
+		}
+	}
+
+	p = skipSpaces(prep, p+1, end)
+	if p >= end {
+		return 0, 0, 0, false
+	}
+
+	vStart, vEnd, nextPos = scanProseValue(prep, p, end)
+	if vEnd <= vStart {
+		return 0, 0, 0, false
+	}
+	return vStart, vEnd, nextPos, true
+}
+
+func (e *Engine) scanPairedLine(prep *preprocessed, ln lineInfo, nextLine *lineInfo, excluded []charSpan, out *[]candidate) []charSpan {
 	var consumed []charSpan
 	pos := ln.cStart
 	for pos < ln.cEnd {
@@ -850,7 +1011,9 @@ func (e *Engine) scanPairedLine(prep *preprocessed, ln lineInfo, excluded []char
 			continue
 		}
 		sep := prep.normRunes[p]
+		hasColon := false
 		if sep == ':' || sep == '=' {
+			hasColon = sep == ':'
 			p++
 			p = skipMarkdownWrap(prep, p, ln.cEnd)
 		} else if sep == ' ' || sep == '\t' {
@@ -860,61 +1023,20 @@ func (e *Engine) scanPairedLine(prep *preprocessed, ln lineInfo, excluded []char
 			continue
 		}
 		p = skipSpaces(prep, p, ln.cEnd)
-		if p >= ln.cEnd {
-			pos = kwEnd
-			continue
-		}
-		// Skip optional opening backtick around "user / pass"
-		if prep.normRunes[p] == '`' {
-			p++
-		}
-
-		// Scan username token (stop at '/', ':', whitespace, CJK punctuation)
-		uStart := p
-		for p < ln.cEnd {
-			r := prep.normRunes[p]
-			if r == ' ' || r == '\t' || r == '/' || r == ':' || r == ',' || r == ';' || isCJKProsePunctuation(prep.origRunes[p]) {
-				break
+		if p < ln.cEnd {
+			if vStart, vEnd, nextPos, matched := e.parsePairedSpan(prep, p, ln.cEnd, false); matched {
+				label := extractSemanticLabel(prep, ln.cStart, pos, kwEnd, kw.isZh)
+				e.evalContextCandidate(prep, vStart, vEnd, kw.isZh, KindPassword, label, "l2_paired_password", excluded, out)
+				consumed = append(consumed, charSpan{start: pos, end: nextPos})
+				pos = nextPos
+				continue
 			}
-			p++
-		}
-		uEnd := p
-		if uEnd <= uStart {
-			pos = kwEnd
-			continue
-		}
-		// Skip URL schemes like http:// or https://
-		username := strings.ToLower(prep.sliceNormChars(uStart, uEnd))
-		if (username == "http" || username == "https" || username == "ftp") && p+2 < ln.cEnd && prep.sliceNormChars(p, p+3) == "://" {
-			pos = kwEnd
-			continue
-		}
-
-		// Scan pair delimiter: " / ", "/", ":", ", ", "，"
-		p = skipSpaces(prep, p, ln.cEnd)
-		if p >= ln.cEnd {
-			pos = kwEnd
-			continue
-		}
-		delim := prep.normRunes[p]
-		if delim != '/' && delim != ':' && delim != ',' && delim != ';' {
-			pos = kwEnd
-			continue
-		}
-		p++
-		p = skipSpaces(prep, p, ln.cEnd)
-		if p >= ln.cEnd {
-			pos = kwEnd
-			continue
-		}
-
-		vStart, vEnd, nextPos := scanProseValue(prep, p, ln.cEnd)
-		if vEnd > vStart {
-			label := extractSemanticLabel(prep, ln.cStart, pos, kwEnd, kw.isZh)
-			e.evalContextCandidate(prep, vStart, vEnd, kw.isZh, KindPassword, label, "l2_paired_password", excluded, out)
-			consumed = append(consumed, charSpan{start: pos, end: nextPos})
-			pos = nextPos
-			continue
+		} else if hasColon && nextLine != nil {
+			if vStart, vEnd, _, matched := e.parsePairedSpan(prep, nextLine.cStart, nextLine.cEnd, true); matched {
+				label := extractSemanticLabel(prep, ln.cStart, pos, kwEnd, kw.isZh)
+				e.evalContextCandidate(prep, vStart, vEnd, kw.isZh, KindPassword, label, "l2_paired_password", excluded, out)
+				consumed = append(consumed, charSpan{start: pos, end: kwEnd})
+			}
 		}
 		pos = kwEnd
 	}
@@ -1005,7 +1127,7 @@ func (e *Engine) scanContextLine(prep *preprocessed, ln lineInfo, nextLine *line
 		} else if hasColon && nextLine != nil {
 			// Next-line value (pasteshield #201 / #202): ONLY after colon-ended label,
 			// never after '=' (.env empty assignment is guarded separately).
-			if vStart, vEnd, ok := scanStandaloneNextLine(prep, *nextLine); ok {
+			if vStart, vEnd, ok := e.scanStandaloneNextLine(prep, *nextLine); ok {
 				e.evalContextCandidate(prep, vStart, vEnd, kw.isZh && kw.isPassword, kw.kind, label, "l2_context_secret", excluded, out)
 			}
 		}
@@ -1013,7 +1135,7 @@ func (e *Engine) scanContextLine(prep *preprocessed, ln lineInfo, nextLine *line
 	}
 }
 
-func scanStandaloneNextLine(prep *preprocessed, nextLine lineInfo) (int, int, bool) {
+func (e *Engine) scanStandaloneNextLine(prep *preprocessed, nextLine lineInfo) (int, int, bool) {
 	p := skipSpaces(prep, nextLine.cStart, nextLine.cEnd)
 	end := trimRightSpace(prep, p, nextLine.cEnd)
 	if end <= p {
@@ -1023,8 +1145,8 @@ func scanStandaloneNextLine(prep *preprocessed, nextLine lineInfo) (int, int, bo
 	if first == '#' || first == '>' || first == '-' || first == '*' {
 		return 0, 0, false
 	}
-	// Strip single matching wrapper (`...`, "...", '...')
-	if (first == '`' || first == '"' || first == '\'') && end-p >= 2 && prep.normRunes[end-1] == first {
+	// Strip single matching whole-line wrapper (`...`, "...", '...') only when it closes at end-1.
+	if isQuoteRune(first) && scanQuotedEnd(prep, p+1, end, first) == end-1 {
 		p++
 		end--
 	}
@@ -1032,20 +1154,25 @@ func scanStandaloneNextLine(prep *preprocessed, nextLine lineInfo) (int, int, bo
 		return 0, 0, false
 	}
 	// Must be a single token with no whitespace, no CJK, and not another key=val or key:val line.
-	hasSpace := false
+	colonPos := -1
 	for i := p; i < end; i++ {
 		r := prep.normRunes[i]
 		if r == ' ' || r == '\t' || isCJKChar(r) || isCJKProsePunctuation(prep.origRunes[i]) {
-			hasSpace = true
-			break
+			return 0, 0, false
 		}
-	}
-	if hasSpace {
-		return 0, 0, false
+		if r == ':' && colonPos < 0 {
+			colonPos = i
+		}
 	}
 	val := prep.sliceNormChars(p, end)
 	if looksLikeKeyValueLine(val) {
 		return 0, 0, false
+	}
+	// Avoid swallowing a next-line "keyword:value" (e.g. "password:s3cr3t!99") as a single token.
+	if colonPos > p {
+		if _, kwEnd, matched := matchKeywordAt(prep, p, colonPos, &e.contextIndex); matched && kwEnd == colonPos {
+			return 0, 0, false
+		}
 	}
 	return p, end, true
 }
@@ -1077,105 +1204,93 @@ func scanProseValue(prep *preprocessed, start, lineEnd int) (vStart, vEnd, nextP
 	}
 	r0 := prep.normRunes[start]
 	// Quoted or backtick-wrapped value: mask inner content only.
-	if r0 == '"' || r0 == '\'' || r0 == '`' {
-		for j := start + 1; j < lineEnd; j++ {
-			if prep.normRunes[j] == '\\' && j+1 < lineEnd {
-				j++
-				continue
-			}
-			if prep.normRunes[j] == r0 {
-				return start + 1, j, j + 1
-			}
+	if isQuoteRune(r0) {
+		if j := scanQuotedEnd(prep, start+1, lineEnd, r0); j >= 0 {
+			return start + 1, j, j + 1
 		}
 	}
 
+	// Single linear pass: track code-call prefix, balanced (...) / [...] depth (without
+	// stopping early when secret text continues after a closing bracket), and per-bracket
+	// unmatched open counts so trailing punctuation / unmatched closing brackets are
+	// excluded in O(n) via lastKeep (end) without a backward rescan.
 	p := start
-	parenDepth := 0
-	bracketDepth := 0
+	end := start
+	depth := 0
+	var openDelim, closeDelim rune
+	callPrefix := true
+	var open [4]int // (), [], {}, <>
+
 	for p < lineEnd {
 		r := prep.normRunes[p]
 		orig := prep.origRunes[p]
-		if parenDepth == 0 && bracketDepth == 0 {
-			if r == ' ' || r == '\t' || isCJKChar(r) || isCJKProsePunctuation(orig) {
-				break
+		if isCJKChar(r) || isCJKProsePunctuation(orig) {
+			break
+		}
+		if depth == 0 && (r == ' ' || r == '\t') {
+			break
+		}
+		if depth == 0 && (r == '(' || r == '[') && p > start && callPrefix {
+			depth = 1
+			openDelim = r
+			if r == '(' {
+				closeDelim = ')'
+			} else {
+				closeDelim = ']'
 			}
-		} else {
-			if isCJKChar(r) || isCJKProsePunctuation(orig) {
-				break
+		} else if depth > 0 {
+			if r == openDelim {
+				depth++
+			} else if r == closeDelim {
+				depth--
 			}
 		}
-		if r == '(' && p > start && isCodeCallPrefix(prep, start, p) {
-			parenDepth++
-		} else if r == ')' && parenDepth > 0 {
-			parenDepth--
-			p++
-			if parenDepth == 0 {
-				break
+		if callPrefix && !isIdentChar(r) && r != '.' && r != ':' {
+			callPrefix = false
+		}
+		trim := false
+		switch r {
+		case '.', ',', ';', '`', '*', '"', '\'':
+			trim = true
+		case '(':
+			open[0]++
+		case '[':
+			open[1]++
+		case '{':
+			open[2]++
+		case '<':
+			open[3]++
+		case ')':
+			if open[0] > 0 {
+				open[0]--
+			} else {
+				trim = true
 			}
-			continue
-		} else if r == '[' && p > start && isCodeCallPrefix(prep, start, p) {
-			bracketDepth++
-		} else if r == ']' && bracketDepth > 0 {
-			bracketDepth--
-			p++
-			if bracketDepth == 0 {
-				break
+		case ']':
+			if open[1] > 0 {
+				open[1]--
+			} else {
+				trim = true
 			}
-			continue
+		case '}':
+			if open[2] > 0 {
+				open[2]--
+			} else {
+				trim = true
+			}
+		case '>':
+			if open[3] > 0 {
+				open[3]--
+			} else {
+				trim = true
+			}
 		}
 		p++
-	}
-
-	end := p
-	// Trim trailing sentence/markup punctuation when unquoted (keep '!', '@', '#', '$', '%', '&', '?').
-	for end > start {
-		last := prep.normRunes[end-1]
-		if last == '.' || last == ',' || last == ';' || last == '`' || last == '*' || last == '"' || last == '\'' {
-			end--
-			continue
+		if !trim {
+			end = p
 		}
-		if last == ')' && !hasMatchingOpen(prep, start, end, '(', ')') {
-			end--
-			continue
-		}
-		if last == ']' && !hasMatchingOpen(prep, start, end, '[', ']') {
-			end--
-			continue
-		}
-		if last == '}' && !hasMatchingOpen(prep, start, end, '{', '}') {
-			end--
-			continue
-		}
-		if last == '>' && !hasMatchingOpen(prep, start, end, '<', '>') {
-			end--
-			continue
-		}
-		break
 	}
 	return start, end, p
-}
-
-func isCodeCallPrefix(prep *preprocessed, start, pos int) bool {
-	for i := start; i < pos; i++ {
-		r := prep.normRunes[i]
-		if !((r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '_' || r == '.' || r == ':') {
-			return false
-		}
-	}
-	return true
-}
-
-func hasMatchingOpen(prep *preprocessed, start, end int, openR, closeR rune) bool {
-	opens := 0
-	closes := 0
-	for i := start; i < end; i++ {
-		if prep.normRunes[i] == openR {
-			opens++
-		} else if prep.normRunes[i] == closeR {
-			closes++
-		}
-	}
-	return opens >= closes
 }
 
 func (e *Engine) evalContextCandidate(
@@ -1195,19 +1310,16 @@ func (e *Engine) evalContextCandidate(
 	if containsCJK(val) {
 		return
 	}
-	if e.isAllowlistedValue(val) {
-		return
-	}
 	charLen := cEnd - cStart
 	if charLen < e.rules.L2Config.MinValueLength || charLen > e.rules.L2Config.MaxValueLength {
 		return
 	}
 
-	score := e.ScoreRandomness(val)
-
-	// Special L3 rule: Chinese password-category label followed by >=6 pure ASCII digits.
+	// Special L3 rule: Chinese password-category label followed by >=6 pure ASCII digits
+	// (evaluated before allowlist so 40-digit passwords are not mistakenly treated as Git SHAs).
 	if isZhPassword && isAllASCIIDigits(val) {
-		if charLen >= e.rules.L3Config.ChinesePasswordMinDigits && charLen <= e.rules.L3Config.ChinesePasswordMaxDigits {
+		maxDigits := e.rules.L3Config.ChinesePasswordMaxDigits
+		if charLen >= e.rules.L3Config.ChinesePasswordMinDigits && (maxDigits <= 0 || charLen <= maxDigits) {
 			*out = append(*out, candidate{
 				ruleID:   "l3_zh_numeric_password",
 				layer:    LayerL3,
@@ -1216,11 +1328,17 @@ func (e *Engine) evalContextCandidate(
 				hasLabel: label != "",
 				cStart:   cStart,
 				cEnd:     cEnd,
-				score:    score,
+				score:    e.ScoreRandomness(val),
 			})
 		}
 		return
 	}
+
+	if e.isAllowlistedValue(val) {
+		return
+	}
+
+	score := e.ScoreRandomness(val)
 
 	if score < e.rules.L3Config.MinScore {
 		return

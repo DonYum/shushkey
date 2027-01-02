@@ -4,6 +4,7 @@ export {
   defaultPlaceholder,
   getDefaultEngine,
   rewrite,
+  rewriteMatches,
   rewriteRange,
   scan,
   scoreRandomness,

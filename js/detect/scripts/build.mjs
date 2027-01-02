@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { cpSync, mkdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import { cpSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { gzipSync } from "node:zlib";
@@ -22,10 +22,27 @@ const commonOpts = {
   legalComments: "none",
 };
 
-await Promise.all([
-  build({ ...commonOpts, format: "esm", outfile: resolve(distDir, "index.js") }),
-  build({ ...commonOpts, format: "cjs", outfile: resolve(distDir, "index.cjs") }),
-]);
+const esmOut = resolve(distDir, "index.js");
+await build({ ...commonOpts, format: "esm", outfile: esmOut });
+
+// Emit lean CommonJS wrapper directly from the bundled ESM output (avoids ~240 B of unused esbuild __copyProps helpers).
+const esmCode = readFileSync(esmOut, "utf8");
+const expMatch = esmCode.match(/export\{([^}]+)\};?\s*$/);
+if (!expMatch) {
+  throw new Error("build: failed to locate ESM export clause in dist/index.js");
+}
+const cjsProps = expMatch[1]
+  .split(",")
+  .map((part) => {
+    const [local, exported] = part.trim().split(/\s+as\s+/);
+    return `${exported || local}:${local}`;
+  })
+  .join(",");
+const cjsCode =
+  '"use strict";' +
+  esmCode.slice(0, expMatch.index) +
+  `Object.assign(exports,{__esModule:!0,${cjsProps}});\n`;
+writeFileSync(resolve(distDir, "index.cjs"), cjsCode);
 
 // Generate .d.ts declarations and flatten to dist/*.d.ts
 const dtsTmp = resolve(distDir, "_dts_tmp");
