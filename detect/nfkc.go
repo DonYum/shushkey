@@ -135,154 +135,34 @@ func (p *preprocessed) mapToOriginal(cStart, cEnd int) (bStart, bEnd, uStart, uE
 	return p.origByteStart[cStart], p.origByteEnd[cEnd-1], p.origUTF16Start[cStart], p.origUTF16End[cEnd-1]
 }
 
-// nfkcRune implements pure-stdlib NFKC compatibility normalization for ASCII,
-// fullwidth forms, compatibility spaces, ligatures, small form variants,
-// superscripts/subscripts, and mathematical alphanumeric symbols, matching
-// ECMAScript String.prototype.normalize("NFKC").
+// nfkcRune implements pure-stdlib full Unicode per-codepoint NFKC compatibility
+// normalization using generated Unicode tables (nfkc_table.go), ensuring exact
+// cross-language parity with ECMAScript String.prototype.normalize("NFKC").
 func nfkcRune(r rune) string {
 	if r < 0x80 {
 		return string(r)
 	}
-	// Fullwidth ASCII variants (U+FF01..U+FF5E -> U+0021..U+007E)
+	// Fast path for fullwidth ASCII variants (U+FF01..U+FF5E -> U+0021..U+007E).
 	if r >= 0xFF01 && r <= 0xFF5E {
 		return string(r - 0xFEE0)
 	}
-	// Compatibility spaces
-	if r == 0x00A0 || r == 0x202F || r == 0x205F || r == 0x3000 || (r >= 0x2000 && r <= 0x200A) {
-		return " "
+	if mapped, ok := nfkcSingleMap[r]; ok {
+		return mapped
 	}
-	// Latin ligatures
-	switch r {
-	case 0xFB00:
-		return "ff"
-	case 0xFB01:
-		return "fi"
-	case 0xFB02:
-		return "fl"
-	case 0xFB03:
-		return "ffi"
-	case 0xFB04:
-		return "ffl"
-	case 0xFB05, 0xFB06:
-		return "st"
-	case 0x00B2:
-		return "2"
-	case 0x00B3:
-		return "3"
-	case 0x00B9:
-		return "1"
-	case 0x2070:
-		return "0"
-	case 0x2071:
-		return "i"
-	}
-	if r >= 0x2074 && r <= 0x2079 {
-		return string('0' + (r - 0x2070))
-	}
-	if r >= 0x2080 && r <= 0x2089 {
-		return string('0' + (r - 0x2080))
-	}
-	// Small Form Variants (U+FE50..U+FE6B)
-	if r >= 0xFE50 && r <= 0xFE6B {
-		switch r {
-		case 0xFE50:
-			return ","
-		case 0xFE51:
-			return "、"
-		case 0xFE52:
-			return "."
-		case 0xFE54:
-			return ";"
-		case 0xFE55:
-			return ":"
-		case 0xFE56:
-			return "?"
-		case 0xFE57:
-			return "!"
-		case 0xFE58:
-			return "—"
-		case 0xFE59:
-			return "("
-		case 0xFE5A:
-			return ")"
-		case 0xFE5B:
-			return "{"
-		case 0xFE5C:
-			return "}"
-		case 0xFE5F:
-			return "#"
-		case 0xFE60:
-			return "&"
-		case 0xFE61:
-			return "*"
-		case 0xFE62:
-			return "+"
-		case 0xFE63:
-			return "-"
-		case 0xFE64:
-			return "<"
-		case 0xFE65:
-			return ">"
-		case 0xFE66:
-			return "="
-		case 0xFE68:
-			return "\\"
-		case 0xFE69:
-			return "$"
-		case 0xFE6A:
-			return "%"
-		case 0xFE6B:
-			return "@"
-		}
-	}
-	// Mathematical Alphanumeric Symbols (U+1D400..U+1D7FF)
-	if r >= 0x1D400 && r <= 0x1D7FF {
-		if mapped, ok := mapMathAlnum(r); ok {
-			return string(mapped)
+	// Binary search contiguous single-rune NFKC ranges.
+	lo, hi := 0, len(nfkcRanges)-1
+	for lo <= hi {
+		mid := (lo + hi) >> 1
+		rg := nfkcRanges[mid]
+		if r < rg.start {
+			hi = mid - 1
+		} else if r > rg.end {
+			lo = mid + 1
+		} else {
+			return string(rg.base + (r - rg.start))
 		}
 	}
 	return string(r)
-}
-
-func mapMathAlnum(r rune) (rune, bool) {
-	switch {
-	case r >= 0x1D400 && r <= 0x1D419: // Bold A-Z
-		return 'A' + (r - 0x1D400), true
-	case r >= 0x1D41A && r <= 0x1D433: // Bold a-z
-		return 'a' + (r - 0x1D41A), true
-	case r >= 0x1D434 && r <= 0x1D44D: // Italic A-Z
-		return 'A' + (r - 0x1D434), true
-	case r >= 0x1D44E && r <= 0x1D467 && r != 0x1D455: // Italic a-z
-		return 'a' + (r - 0x1D44E), true
-	case r >= 0x1D468 && r <= 0x1D481: // Bold Italic A-Z
-		return 'A' + (r - 0x1D468), true
-	case r >= 0x1D482 && r <= 0x1D49B: // Bold Italic a-z
-		return 'a' + (r - 0x1D482), true
-	case r >= 0x1D5A0 && r <= 0x1D5B9: // Sans-Serif A-Z
-		return 'A' + (r - 0x1D5A0), true
-	case r >= 0x1D5BA && r <= 0x1D5D3: // Sans-Serif a-z
-		return 'a' + (r - 0x1D5BA), true
-	case r >= 0x1D5D4 && r <= 0x1D5ED: // Sans-Serif Bold A-Z
-		return 'A' + (r - 0x1D5D4), true
-	case r >= 0x1D5EE && r <= 0x1D607: // Sans-Serif Bold a-z
-		return 'a' + (r - 0x1D5EE), true
-	case r >= 0x1D608 && r <= 0x1D621: // Sans-Serif Italic A-Z
-		return 'A' + (r - 0x1D608), true
-	case r >= 0x1D622 && r <= 0x1D63B: // Sans-Serif Italic a-z
-		return 'a' + (r - 0x1D622), true
-	case r >= 0x1D63C && r <= 0x1D655: // Sans-Serif Bold Italic A-Z
-		return 'A' + (r - 0x1D63C), true
-	case r >= 0x1D656 && r <= 0x1D66F: // Sans-Serif Bold Italic a-z
-		return 'a' + (r - 0x1D656), true
-	case r >= 0x1D670 && r <= 0x1D689: // Monospace A-Z
-		return 'A' + (r - 0x1D670), true
-	case r >= 0x1D68A && r <= 0x1D6A3: // Monospace a-z
-		return 'a' + (r - 0x1D68A), true
-	case r >= 0x1D7CE && r <= 0x1D7FF: // Mathematical Digits (5 blocks of 10)
-		return '0' + ((r - 0x1D7CE) % 10), true
-	default:
-		return 0, false
-	}
 }
 
 func isCJKChar(r rune) bool {
